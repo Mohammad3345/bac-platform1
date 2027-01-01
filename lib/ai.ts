@@ -1,7 +1,11 @@
-import { AI_CACHE_TTL_MS, getConfig, hasAiKey } from "./config";
+import {
+  AI_CACHE_TTL_MS,
+  BUSY_MESSAGE,
+} from "./config";
 import { sha256, uid } from "./crypto";
 import { aiCache, aiLogs, nowIso } from "./db";
-import type { Book, Lesson } from "./types";
+import { callAI, hasAnyProviderKey, type AiTaskType } from "./providers";
+import type { AiFailureType, AiProviderRef, Book, Lesson } from "./types";
 
 /**
  * نص الـ System Prompt الإلزامي (كما هو مطلوب حرفيًا في مواصفات المنصة).
@@ -11,10 +15,14 @@ export const SYSTEM_PROMPT =
 
 export type AiKind = "chat" | "summary" | "exam";
 
+/** ai = مزود حقيقي، local = المعلم المحلي الاحتياطي، unavailable = فشل كل المزودين */
+export type AiMode = "ai" | "local" | "unavailable";
+
 export type AiMeta = {
   cached: boolean;
   model: string;
-  mode: "ai" | "local";
+  provider: AiProviderRef | null;
+  mode: AiMode;
 };
 
 /* ------------------------------ أدوات مساعدة ------------------------------ */
@@ -23,8 +31,11 @@ export function buildCacheKey(
   systemPrompt: string,
   userMessage: string,
   lessonId: string | null,
+  taskType: AiTaskType,
 ): string {
-  return sha256(`${systemPrompt}\n---\n${userMessage}\n---\nlesson:${lessonId ?? "none"}`);
+  return sha256(
+    `${systemPrompt}\n---\n${userMessage}\n---\nlesson:${lessonId ?? "none"}\n---\ntask:${taskType}`,
+  );
 }
 
 export function buildPromptHash(systemPrompt: string, userMessage: string): string {
@@ -52,19 +63,28 @@ function clip(text: string, max: number): string {
   return `${text.slice(0, max)}\n… (تم اقتصاص جزء من المحتوى)`;
 }
 
-/** استخراج أول كائن JSON من رد النموذج */
+/** إزالة أغلفة Markdown (```json … ```) ثم استخراج أول كائن/مصفوفة JSON صالحة */
+export function stripCodeFences(raw: string): string {
+  let text = (raw ?? "").trim();
+  const fenced = text.match(/```(?:json|JSON)?\s*([\s\S]*?)```/);
+  if (fenced?.[1]) text = fenced[1].trim();
+  return text
+    .replace(/^\uFEFF/, "")
+    .replace(/^[^[{\n]*?(?=[{[])/s, "")
+    .trim();
+}
+
 export function extractJson<T>(raw: string): T | null {
   if (!raw) return null;
-  const fenced = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  const candidates: string[] = [];
-  if (fenced?.[1]) candidates.push(fenced[1]);
-  candidates.push(raw);
+  const candidates = [stripCodeFences(raw), raw];
 
   for (const candidate of candidates) {
     const trimmed = candidate.trim();
-    const start = trimmed.indexOf("{");
-    const startArr = trimmed.indexOf("[");
-    const from = start === -1 ? startArr : startArr === -1 ? start : Math.min(start, startArr);
+    if (!trimmed) continue;
+    const objectStart = trimmed.indexOf("{");
+    const arrayStart = trimmed.indexOf("[");
+    const from =
+      objectStart === -1 ? arrayStart : arrayStart === -1 ? objectStart : Math.min(objectStart, arrayStart);
     if (from === -1) continue;
     for (let end = trimmed.length; end > from; end -= 1) {
       const slice = trimmed.slice(from, end);
@@ -78,133 +98,195 @@ export function extractJson<T>(raw: string): T | null {
   return null;
 }
 
-/* -------------------------------- استدعاء المزوّد -------------------------------- */
-
-type ChatMessage = { role: "system" | "user" | "assistant"; content: string };
-
-async function callProvider(messages: ChatMessage[]): Promise<string> {
-  const config = getConfig();
-  const url = `${config.aiBaseUrl}chat/completions`;
-  const response = await fetch(url, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${config.aiApiKey}`,
-    },
-    body: JSON.stringify({
-      model: config.aiModel,
-      messages,
-      temperature: 0.4,
-      max_tokens: 1600,
-    }),
-    signal: AbortSignal.timeout(28000),
-  });
-
-  if (!response.ok) {
-    const body = await response.text().catch(() => "");
-    throw new Error(`AI ${response.status}: ${body.slice(0, 300)}`);
-  }
-
-  const data = (await response.json()) as {
-    choices?: { message?: { content?: string } }[];
-  };
-  const content = data.choices?.[0]?.message?.content?.trim();
-  if (!content) throw new Error("رد فارغ من مزوّد الذكاء الاصطناعي");
-  return content;
-}
-
 /* ------------------------------- طبقة الكاش ------------------------------- */
 
-type ResolveParams = {
+type ResolveParams<T> = {
   kind: AiKind;
+  taskType: AiTaskType;
   userId: string | null;
   subjectId: string | null;
   lessonId: string | null;
   userMessage: string;
   context: string;
+  /** يُستخدم فقط عند عدم وجود أي مفتاح مزود (حتى تعمل المعاينة) */
   localFallback: () => string;
+  /** مُحلّل اختياري لمهام JSON: إن أعاد null ننتقل للمزود التالي */
+  parse?: (text: string) => T | null;
   temperature?: number;
 };
 
-type ResolveResult = { text: string } & AiMeta;
+export type ResolveResult<T> = {
+  text: string;
+  value: T | null;
+  cached: boolean;
+  model: string;
+  provider: AiProviderRef | null;
+  mode: AiMode;
+};
 
 /**
- * قبل أي استدعاء AI: افحص الكاش → إن وُجدت استجابة سارية أرجعها بدون استدعاء.
- * بعد كل استدعاء ناجح: خزّن الاستجابة بصلاحية 30 يومًا.
+ * قبل أي استدعاء: افحص الكاش بمفتاح (system + user + lesson_id + taskType).
+ * بعد كل استدعاء ناجح: خزّن الاستجابة 30 يومًا مع provider و model.
  */
-export async function resolveAi(params: ResolveParams): Promise<ResolveResult> {
-  const config = getConfig();
-  const cacheKey = buildCacheKey(SYSTEM_PROMPT, params.userMessage, params.lessonId);
+async function resolveAi<T = string>(params: ResolveParams<T>): Promise<ResolveResult<T>> {
+  const cacheKey = buildCacheKey(SYSTEM_PROMPT, params.userMessage, params.lessonId, params.taskType);
   const promptHash = buildPromptHash(SYSTEM_PROMPT, params.userMessage);
   const now = Date.now();
 
   const rows = await aiCache.all();
-  const hit = rows.find(
-    (row) => row.cacheKey === cacheKey && new Date(row.expiresAt).getTime() > now,
-  );
+  const hit = rows.find((row) => row.cacheKey === cacheKey && new Date(row.expiresAt).getTime() > now);
 
   if (hit) {
     await aiCache.update(hit.id, { hitCount: hit.hitCount + 1 });
-    await logAiCall(params, true, hit.model);
-    return { text: hit.responseText, cached: true, model: hit.model, mode: rowMode(hit.model) };
+    const provider: AiProviderRef =
+      hit.provider ?? (hit.model === "local-fallback" ? "local" : "gemini");
+    await logAi({ params, cached: true, provider, model: hit.model, success: true });
+    const value = params.parse ? params.parse(hit.responseText) : (hit.responseText as unknown as T);
+    return {
+      text: hit.responseText,
+      value: value ?? null,
+      cached: true,
+      model: hit.model,
+      provider,
+      mode: hit.model === "local-fallback" ? "local" : "ai",
+    };
   }
 
-  let text = "";
-  let model = config.aiModel;
+  const userContent = params.context
+    ? `سياق من المنهج:\n${params.context}\n\nطلب الطالب/المهمة:\n${params.userMessage}`
+    : params.userMessage;
 
-  if (hasAiKey()) {
-    try {
-      const userContent = params.context
-        ? `سياق من المنهج:\n${params.context}\n\nطلب الطالب/المهمة:\n${params.userMessage}`
-        : params.userMessage;
-      text = await callProvider([
-        { role: "system", content: SYSTEM_PROMPT },
-        { role: "user", content: userContent },
-      ]);
-    } catch (error) {
-      console.error("[ai] فشل استدعاء المزوّد، سيتم استخدام المعلم المحلي:", error);
-      text = params.localFallback();
-      model = "local-fallback";
-    }
-  } else {
-    text = params.localFallback();
-    model = "local-fallback";
+  /* --- لا يوجد أي مفتاح → المعلم المحلي الاحتياطي --- */
+  if (!hasAnyProviderKey()) {
+    const text = params.localFallback();
+    const value = params.parse ? params.parse(text) : (text as unknown as T);
+    await storeCache({
+      cacheKey,
+      promptHash,
+      text,
+      model: "local-fallback",
+      provider: "local",
+      subjectId: params.subjectId,
+      lessonId: params.lessonId,
+      rows,
+    });
+    await logAi({ params, cached: false, provider: "local", model: "local-fallback", success: true });
+    return {
+      text,
+      value: value ?? null,
+      cached: false,
+      model: "local-fallback",
+      provider: "local",
+      mode: "local",
+    };
   }
 
-  // تنظيف أي نسخة منتهية بنفس المفتاح قبل التخزين
-  const expired = rows.filter((row) => row.cacheKey === cacheKey);
+  /* --- يوجد مزود واحد على الأقل: Gemini ثم OpenRouter تلقائيًا --- */
+  const result = await callAI<T>({
+    system: SYSTEM_PROMPT,
+    user: userContent,
+    taskType: params.taskType,
+    temperature: params.temperature,
+    parse: params.parse,
+  });
+
+  if (!result.ok) {
+    // لا نُخزّن الفشل في الكاش، ونعيد رسالة عربية آمنة بدون تفاصيل تقنية
+    const failedProvider = result.attempts.at(-1)?.provider ?? null;
+    await logAi({
+      params,
+      cached: false,
+      provider: failedProvider === "gemini" || failedProvider === "openrouter" ? failedProvider : null,
+      model: "",
+      success: false,
+      errorType: result.errorType,
+    });
+    return {
+      text: result.text || BUSY_MESSAGE,
+      value: null,
+      cached: false,
+      model: "",
+      provider: null,
+      mode: "unavailable",
+    };
+  }
+
+  await storeCache({
+    cacheKey,
+    promptHash,
+    text: result.text,
+    model: result.model,
+    provider: result.provider,
+    subjectId: params.subjectId,
+    lessonId: params.lessonId,
+    rows,
+  });
+  await logAi({
+    params,
+    cached: false,
+    provider: result.provider,
+    model: result.model,
+    success: true,
+    errorType: null,
+  });
+
+  return {
+    text: result.text,
+    value: result.value ?? null,
+    cached: false,
+    model: result.model,
+    provider: result.provider,
+    mode: "ai",
+  };
+}
+
+async function storeCache(input: {
+  cacheKey: string;
+  promptHash: string;
+  text: string;
+  model: string;
+  provider: AiProviderRef;
+  subjectId: string | null;
+  lessonId: string | null;
+  rows: Awaited<ReturnType<typeof aiCache.all>>;
+}): Promise<void> {
+  const expired = input.rows.filter((row) => row.cacheKey === input.cacheKey);
   for (const row of expired) await aiCache.remove(row.id);
 
   await aiCache.insert({
     id: uid("cache"),
-    cacheKey,
-    promptHash,
-    responseText: text,
-    model,
-    subjectId: params.subjectId,
-    lessonId: params.lessonId,
+    cacheKey: input.cacheKey,
+    promptHash: input.promptHash,
+    responseText: input.text,
+    model: input.model,
+    provider: input.provider,
+    subjectId: input.subjectId,
+    lessonId: input.lessonId,
     createdAt: nowIso(),
     expiresAt: new Date(Date.now() + AI_CACHE_TTL_MS).toISOString(),
     hitCount: 0,
   });
-
-  await logAiCall(params, false, model);
-  return { text, cached: false, model, mode: rowMode(model) };
 }
 
-function rowMode(model: string): "ai" | "local" {
-  return model === "local-fallback" ? "local" : "ai";
-}
-
-async function logAiCall(params: ResolveParams, cached: boolean, model: string): Promise<void> {
+async function logAi<T>(input: {
+  params: ResolveParams<T>;
+  cached: boolean;
+  provider: AiProviderRef | null;
+  model: string;
+  success: boolean;
+  errorType?: AiFailureType | null;
+}): Promise<void> {
   try {
     await aiLogs.insert({
       id: uid("log"),
-      userId: params.userId,
-      kind: params.kind,
-      cached,
-      model,
-      subjectId: params.subjectId,
+      userId: input.params.userId,
+      kind: input.params.kind,
+      cached: input.cached,
+      model: input.model,
+      provider: input.provider,
+      success: input.success,
+      errorType: input.errorType ?? null,
+      subjectId: input.params.subjectId,
       createdAt: nowIso(),
     });
   } catch (error) {
@@ -224,6 +306,7 @@ export async function chatWithTeacher(params: {
   const context = buildContextText(params.lesson, params.books);
   const result = await resolveAi({
     kind: "chat",
+    taskType: "chat",
     userId: params.userId,
     subjectId: params.subjectId,
     lessonId: params.lesson?.id ?? null,
@@ -231,7 +314,14 @@ export async function chatWithTeacher(params: {
     context,
     localFallback: () => localTeacherReply(params.question, params.lesson, params.books),
   });
-  return { text: result.text, cached: result.cached, model: result.model, mode: result.mode };
+
+  return {
+    text: result.text,
+    cached: result.cached,
+    model: result.model,
+    provider: result.provider,
+    mode: result.mode,
+  };
 }
 
 /* -------------------------------- التلخيص -------------------------------- */
@@ -241,36 +331,62 @@ export type LessonSummary = {
   terms: { term: string; meaning: string }[];
 };
 
+function parseSummary(text: string): LessonSummary | null {
+  const parsed = extractJson<LessonSummary>(text);
+  if (!parsed || !Array.isArray(parsed.points) || parsed.points.length === 0) return null;
+  const terms = Array.isArray(parsed.terms)
+    ? parsed.terms
+        .filter((item) => item && String(item.term ?? "").trim().length > 0)
+        .slice(0, 4)
+        .map((item) => ({ term: String(item.term), meaning: String(item.meaning ?? "") }))
+    : [];
+  if (terms.length === 0) return null;
+  return { points: parsed.points.slice(0, 6).map(String), terms };
+}
+
 export async function summarizeLesson(params: {
   userId: string | null;
   lesson: Lesson;
   books: Book[];
-}): Promise<LessonSummary & AiMeta> {
+}): Promise<LessonSummary & AiMeta & { unavailable: boolean }> {
   const userMessage =
     "لخّص الدرس الحالي في 5 نقاط قصيرة و3 مصطلحات مهمة مع معنى كل مصطلح، وأعد النتيجة بصيغة JSON فقط بالشكل: {\"points\":[\"...\"],\"terms\":[{\"term\":\"...\",\"meaning\":\"...\"}]}";
   const context = buildContextText(params.lesson, params.books);
-  const result = await resolveAi({
+
+  const result = await resolveAi<LessonSummary>({
     kind: "summary",
+    taskType: "summary",
     userId: params.userId,
     subjectId: params.lesson.subjectId,
     lessonId: params.lesson.id,
     userMessage,
     context,
     localFallback: () => JSON.stringify(localSummary(params.lesson)),
+    parse: parseSummary,
   });
 
-  const parsed = extractJson<LessonSummary>(result.text);
-  const summary =
-    parsed && Array.isArray(parsed.points) && parsed.points.length > 0
-      ? {
-          points: parsed.points.slice(0, 6).map(String),
-          terms: (parsed.terms ?? [])
-            .slice(0, 4)
-            .map((item) => ({ term: String(item.term ?? ""), meaning: String(item.meaning ?? "") })),
-        }
-      : localSummary(params.lesson);
+  if (result.value) {
+    return {
+      points: result.value.points,
+      terms: result.value.terms,
+      cached: result.cached,
+      model: result.model,
+      provider: result.provider,
+      mode: result.mode,
+      unavailable: false,
+    };
+  }
 
-  return { ...summary, cached: result.cached, model: result.model, mode: result.mode };
+  // فشل كل المزودين → تلخيص محلي مبني على محتوى الدرس حتى لا تتعطل الصفحة
+  const local = localSummary(params.lesson);
+  return {
+    ...local,
+    cached: false,
+    model: "local-fallback",
+    provider: "local",
+    mode: "local",
+    unavailable: result.mode === "unavailable",
+  };
 }
 
 /* -------------------------------- امتحان AI -------------------------------- */
@@ -293,7 +409,7 @@ export async function generateAiExam(params: {
   books: Book[];
   count: number;
   fallback: AiExam;
-}): Promise<AiExam & AiMeta> {
+}): Promise<AiExam & AiMeta & { unavailable: boolean }> {
   const count = Math.min(10, Math.max(5, params.count));
   const userMessage = `ولّد امتحانًا من ${count} أسئلة (6 اختيار من متعدد على الأقل + سؤال أو سؤالان مقاليان) من محتوى الدرس والكتب المرفقة، مع شرح الإجابة لكل سؤال. أعد JSON فقط بالشكل: {"questions":[{"type":"mcq","prompt":"...","options":["أ","ب","ج","د"],"correctIndex":0,"explanation":"...","concept":"..."},{"type":"essay","prompt":"...","options":[],"correctIndex":null,"explanation":"عناصر الإجابة النموذجية","concept":"..."}]}`;
 
@@ -303,55 +419,88 @@ export async function generateAiExam(params: {
     total: 7000,
   });
 
-  const result = await resolveAi({
+  const result = await resolveAi<AiExamQuestion[]>({
     kind: "exam",
+    taskType: "exam",
     userId: params.userId,
     subjectId: params.subjectId,
     lessonId: params.lesson?.id ?? null,
     userMessage,
     context,
+    // عند غياب المفاتيح: نستخدم بنك الأسئلة المحلي
     localFallback: () => JSON.stringify(params.fallback),
+    // أي رد غير صالح (JSON تالف/خيارات ناقصة/شرح مفقود) → ننتقل للمزود التالي
+    parse: (text) => {
+      const parsed = extractJson<AiExam>(text);
+      const questions = sanitizeExam(parsed?.questions);
+      return questions.length >= 3 ? questions : null;
+    },
   });
 
-  const parsed = extractJson<AiExam>(result.text);
-  const questions = sanitizeExam(parsed?.questions);
-  const finalQuestions = questions.length >= 3 ? questions : params.fallback.questions;
+  if (result.value && result.value.length > 0) {
+    return {
+      questions: result.value.slice(0, 10),
+      cached: result.cached,
+      model: result.model,
+      provider: result.provider,
+      mode: result.mode,
+      unavailable: false,
+    };
+  }
 
   return {
-    questions: finalQuestions.slice(0, 10),
-    cached: result.cached,
-    model: result.model,
-    mode: result.mode,
+    questions: params.fallback.questions.slice(0, 10),
+    cached: false,
+    model: "local-fallback",
+    provider: "local",
+    mode: "local",
+    unavailable: result.mode === "unavailable",
   };
 }
 
+/** تحقق صارم: 4 خيارات، correctIndex صحيح، شرح موجود — ويُحتفظ بالصالح فقط */
 export function sanitizeExam(input: unknown): AiExamQuestion[] {
   if (!Array.isArray(input)) return [];
   const out: AiExamQuestion[] = [];
+
   for (const raw of input) {
     if (!raw || typeof raw !== "object") continue;
     const item = raw as Record<string, unknown>;
     const type = item.type === "essay" ? "essay" : "mcq";
     const prompt = String(item.prompt ?? "").trim();
-    if (prompt.length < 5) continue;
-    const options = Array.isArray(item.options) ? item.options.map((option) => String(option)) : [];
-    if (type === "mcq" && options.length < 2) continue;
-    const rawIndex = Number(item.correctIndex);
-    const correctIndex =
-      type === "mcq" && Number.isInteger(rawIndex) && rawIndex >= 0 && rawIndex < options.length
-        ? rawIndex
-        : type === "mcq"
-          ? 0
-          : null;
+    const explanation = String(item.explanation ?? "").trim();
+    if (prompt.length < 8) continue;
+    if (explanation.length < 3) continue;
+
+    if (type === "mcq") {
+      const options = Array.isArray(item.options)
+        ? item.options.map((option) => String(option ?? "").trim()).filter((option) => option.length > 0)
+        : [];
+      // MCQ صالح = 4 خيارات بالضبط وإجابة صحيحة داخل النطاق
+      if (options.length !== 4) continue;
+      const rawIndex = Number(item.correctIndex);
+      if (!Number.isInteger(rawIndex) || rawIndex < 0 || rawIndex > 3) continue;
+      out.push({
+        type: "mcq",
+        prompt,
+        options,
+        correctIndex: rawIndex,
+        explanation,
+        concept: String(item.concept ?? "مفهوم من الدرس").trim() || "مفهوم من الدرس",
+      });
+      continue;
+    }
+
     out.push({
-      type,
+      type: "essay",
       prompt,
-      options: type === "mcq" ? options.slice(0, 6) : [],
-      correctIndex,
-      explanation: String(item.explanation ?? "راجع الدرس جيدًا لهذا المفهوم.").trim(),
+      options: [],
+      correctIndex: null,
+      explanation,
       concept: String(item.concept ?? "مفهوم من الدرس").trim() || "مفهوم من الدرس",
     });
   }
+
   return out;
 }
 
@@ -391,11 +540,7 @@ function lessonSnippets(lesson: Lesson | null, limit = 4): string[] {
   return pool.slice(0, limit).map((line) => line.replace(/\*\*/g, ""));
 }
 
-export function localTeacherReply(
-  question: string,
-  lesson: Lesson | null,
-  books: Book[],
-): string {
+export function localTeacherReply(question: string, lesson: Lesson | null, books: Book[]): string {
   const contextText = [
     lesson ? `${lesson.title}\n${lesson.content}` : "",
     ...books.filter((book) => book.status === "ready").map((book) => book.text.slice(0, 2000)),
@@ -419,7 +564,7 @@ export function localTeacherReply(
       "",
       "**سؤال وسيط**: لو ربطنا سؤالك بمحتوى الدرس، أي جزء منه تريد أن نبدأ به معًا؟",
       "",
-      "> تنبيه: هذه إجابة المعلم المحلي الاحتياطي لأن مفتاح الذكاء الاصطناعي غير متوفر في البيئة الحالية.",
+      "> تنبيه: هذه إجابة المعلم المحلي الاحتياطي لأن مزوّدات الذكاء الاصطناعي غير مهيّأة في البيئة الحالية.",
     ].join("\n");
   }
 
@@ -440,7 +585,7 @@ export function localTeacherReply(
     "",
     "أجب عن السؤال الوسيط، وسأصحّح مسار تفكيرك خطوة بخطوة حتى تصل للإجابة بنفسك.",
     "",
-    "> (معلم محلي احتياطي — يعمل بدون AI_API_KEY.)",
+    "> (معلم محلي احتياطي — يعمل بدون مفاتيح AI.)",
   ].join("\n");
 }
 
@@ -458,7 +603,7 @@ function localStarter(lesson: Lesson | null, books: Book[]): string {
     "",
     "**سؤال البداية**: ما أول شيء فهمته من الدرس؟ وما النقطة التي ما زالت غامضة؟",
     "",
-    "> (معلم محلي احتياطي — يعمل بدون AI_API_KEY.)",
+    "> (معلم محلي احتياطي — يعمل بدون مفاتيح AI.)",
   ].join("\n");
 }
 

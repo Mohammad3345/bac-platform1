@@ -14,6 +14,7 @@ export default function AiExamPanel({
 }) {
   const [questions, setQuestions] = useState<QuizQuestion[] | null>(null);
   const [meta, setMeta] = useState<string>("");
+  const [notice, setNotice] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [count, setCount] = useState(7);
@@ -32,18 +33,26 @@ export default function AiExamPanel({
         error?: string;
         questions?: QuizQuestion[];
         cached: boolean;
-        mode: "ai" | "local";
+        mode: "ai" | "local" | "unavailable";
+        provider: "gemini" | "openrouter" | "local" | null;
         model: string;
+        notice?: string | null;
       };
       if (!data.ok || !data.questions?.length) {
         setError(data.error ?? "تعذّر توليد الامتحان، حاول مرة أخرى");
         return;
       }
       setQuestions(data.questions);
-      setMeta(
-        [data.mode === "ai" ? "🤖 مولّد بالذكاء الاصطناعي" : "🧑‍🏫 بنك أسئلة محلي احتياطي",
-         data.cached ? "⚡ من الكاش" : "🆕 مولّد الآن"].join(" · "),
-      );
+      const providerLabel =
+        data.mode === "unavailable"
+          ? "⏳ المزودون مشغولون"
+          : data.provider === "gemini"
+            ? "🤖 Google Gemini"
+            : data.provider === "openrouter"
+              ? "🛰️ OpenRouter"
+              : "🧑‍🏫 بنك أسئلة محلي";
+      setMeta([providerLabel, data.cached ? "⚡ من الكاش" : "🆕 مولّد الآن"].join(" · "));
+      if (data.notice) setNotice(data.notice);
     } catch {
       setError("تعذّر الاتصال بالخادم");
     } finally {
@@ -58,6 +67,11 @@ export default function AiExamPanel({
           <span>امتحان AI — {subjectName} · {questions.length} أسئلة مع الشرح</span>
           <span className="text-brand-600">{meta}</span>
         </div>
+        {notice && (
+          <p className="rounded-xl bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-800">
+            {notice} — تم استخدام بنك الأسئلة المحلي بدلًا من التوليد.
+          </p>
+        )}
         <QuizRunner
           questions={questions}
           subjectId={subjectId}
@@ -74,7 +88,7 @@ export default function AiExamPanel({
       <h2 className="section-title">🧾 امتحان AI</h2>
       <p className="mt-1 text-sm leading-7 text-slate-600">
         يولّد امتحانًا من {count} أسئلة (اختيار من متعدد + مقالي) من دروس المادة والكتب المرتبطة بها، مع
-        شرح كل إجابة بعد التسليم.
+        شرح كل إجابة بعد التسليم. يبدأ بـ Gemini ثم ينتقل إلى OpenRouter تلقائيًا عند الفشل.
       </p>
 
       <div className="mt-4 flex flex-wrap items-center gap-2">

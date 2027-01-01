@@ -7,6 +7,7 @@ import { SEED_QUESTIONS } from "./seed/questions";
 import type {
   AiCacheRow,
   AiLog,
+  AiProviderStatus,
   Attempt,
   Book,
   CollectionName,
@@ -99,6 +100,7 @@ export const attempts = collection<Attempt>("attempts");
 export const mistakes = collection<Mistake>("mistakes");
 export const aiCache = collection<AiCacheRow>("ai_cache");
 export const aiLogs = collection<AiLog>("ai_logs");
+export const aiProviderStatus = collection<AiProviderStatus>("ai_provider_status");
 
 /* -------------------------------- البذر -------------------------------- */
 

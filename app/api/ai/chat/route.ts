@@ -42,6 +42,7 @@ export async function POST(request: Request) {
       text: result.text,
       cached: result.cached,
       mode: result.mode,
+      provider: result.provider,
       model: result.model,
     });
   } catch (error) {

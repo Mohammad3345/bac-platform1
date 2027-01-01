@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { summarizeLesson } from "@/lib/ai";
 import { getCurrentUser } from "@/lib/auth";
+import { BUSY_MESSAGE } from "@/lib/config";
 import { booksForSubject, lessons } from "@/lib/db";
 
 export const runtime = "nodejs";
@@ -30,7 +31,10 @@ export async function POST(request: Request) {
       terms: result.terms,
       cached: result.cached,
       mode: result.mode,
+      provider: result.provider,
       model: result.model,
+      // عند فشل كل المزودين نعرض التلخيص المحلي مع تنبيه مهذّب للطالب
+      notice: result.unavailable ? BUSY_MESSAGE : null,
     });
   } catch (error) {
     console.error("[ai/summary]", error);
