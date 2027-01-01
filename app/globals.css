@@ -1,0 +1,111 @@
+@import url("https://fonts.googleapis.com/css2?family=Cairo:wght@300;400;500;600;700;800;900&family=Tajawal:wght@400;500;700;800&display=swap");
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --brand: #1d6ff0;
+  --brand-dark: #1948b2;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  @apply bg-slate-50 text-slate-800 antialiased;
+  font-family: "Cairo", "Tajawal", system-ui, -apple-system, "Segoe UI", sans-serif;
+  background-image:
+    radial-gradient(1200px 600px at 100% -10%, rgba(51, 142, 251, 0.12), transparent 60%),
+    radial-gradient(900px 500px at 0% 0%, rgba(247, 201, 72, 0.12), transparent 55%);
+  background-attachment: fixed;
+}
+
+::selection {
+  background: rgba(51, 142, 251, 0.25);
+}
+
+@layer components {
+  .card {
+    @apply rounded-2xl border border-slate-200/80 bg-white shadow-card;
+  }
+  .card-pad {
+    @apply p-5 sm:p-6;
+  }
+  .btn {
+    @apply inline-flex select-none items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition-all duration-200 disabled:cursor-not-allowed disabled:opacity-60;
+  }
+  .btn-primary {
+    @apply btn bg-brand-600 text-white shadow-glow hover:bg-brand-700 active:scale-[.99];
+  }
+  .btn-ghost {
+    @apply btn border border-slate-200 bg-white text-slate-700 hover:border-brand-200 hover:text-brand-700;
+  }
+  .btn-soft {
+    @apply btn bg-brand-50 text-brand-700 hover:bg-brand-100;
+  }
+  .btn-danger {
+    @apply btn bg-rose-50 text-rose-700 hover:bg-rose-100;
+  }
+  .input {
+    @apply w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-brand-400 focus:ring-4 focus:ring-brand-100;
+  }
+  .label {
+    @apply mb-1.5 block text-sm font-semibold text-slate-700;
+  }
+  .chip {
+    @apply inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold;
+  }
+  .section-title {
+    @apply font-display text-xl font-bold text-slate-900 sm:text-2xl;
+  }
+}
+
+/* تنسيق محتوى الدروس */
+.lesson-content {
+  @apply text-[15px] leading-8 text-slate-700;
+}
+.lesson-content h2 {
+  @apply mt-6 mb-2 font-display text-lg font-bold text-slate-900 sm:text-xl;
+}
+.lesson-content h3 {
+  @apply mt-5 mb-2 font-display text-base font-bold text-slate-900;
+}
+.lesson-content p {
+  @apply my-2.5;
+}
+.lesson-content ul {
+  @apply my-3 list-disc space-y-2 pe-5 ps-1;
+}
+.lesson-content li {
+  @apply marker:text-brand-400;
+}
+.lesson-content blockquote {
+  @apply my-4 rounded-xl border-s-4 border-brand-300 bg-brand-50/70 px-4 py-3 text-slate-700;
+}
+.lesson-content strong {
+  @apply font-bold text-slate-900;
+}
+.lesson-content code {
+  @apply rounded-md bg-slate-100 px-1.5 py-0.5 font-mono text-[13px] text-brand-800;
+}
+.lesson-content pre {
+  @apply my-4 overflow-x-auto rounded-xl bg-slate-900 p-4 text-start font-mono text-[13px] leading-6 text-slate-100;
+  direction: ltr;
+}
+.lesson-content pre code {
+  @apply bg-transparent p-0 text-slate-100;
+}
+.lesson-content table {
+  @apply my-4 w-full border-collapse text-sm;
+}
+
+/* منع تمرير أفقي غريب على الموبايل */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
