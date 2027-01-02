@@ -3,7 +3,6 @@ import { createLessonAction, deleteLessonAction, updateLessonAction } from "../a
 import { lessons, questions, subjects } from "@/lib/db";
 import { formatDate } from "@/lib/utils";
 
-export const metadata = { title: "إدارة الدروس | لوحة الأدمن" };
 export const dynamic = "force-dynamic";
 
 export default async function AdminLessonsPage() {

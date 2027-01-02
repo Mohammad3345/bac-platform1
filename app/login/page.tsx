@@ -2,13 +2,13 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import LoginForm from "./LoginForm";
 import Logo from "@/components/Logo";
-import { DEMO_CREDENTIALS, getCurrentUser } from "@/lib/auth";
+import { DEMO_CREDENTIALS, getCurrentUser, isAdminUser } from "@/lib/auth";
 
 export const metadata = { title: "تسجيل الدخول | منصة البكالوريا" };
 
 export default async function LoginPage() {
   const user = await getCurrentUser();
-  if (user) redirect(user.role === "admin" ? "/admin" : "/dashboard");
+  if (user) redirect(isAdminUser(user) ? "/admin" : "/dashboard");
 
   return (
     <main className="mx-auto flex min-h-screen max-w-6xl flex-col px-4 py-6 sm:px-6">
@@ -32,11 +32,6 @@ export default async function LoginPage() {
             <p>
               طالب: <code className="rounded bg-slate-100 px-1">{DEMO_CREDENTIALS.studentEmail}</code> /{" "}
               <code className="rounded bg-slate-100 px-1">{DEMO_CREDENTIALS.studentPassword}</code>
-            </p>
-            <p>
-              أدمن: البريد المحدد في <code className="rounded bg-slate-100 px-1">ADMIN_EMAIL</code> مع
-              كلمة المرور <code className="rounded bg-slate-100 px-1">Admin@1234</code> (يمكن تغييرها
-              لاحقًا).
             </p>
           </div>
         </div>

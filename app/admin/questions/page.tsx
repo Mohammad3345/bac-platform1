@@ -2,7 +2,6 @@ import SubmitButton from "@/components/SubmitButton";
 import { createQuestionAction, deleteQuestionAction, updateQuestionAction } from "../actions";
 import { lessons, questions, subjects } from "@/lib/db";
 
-export const metadata = { title: "إدارة الأسئلة | لوحة الأدمن" };
 export const dynamic = "force-dynamic";
 
 const DIFFICULTY_LABEL: Record<string, string> = {

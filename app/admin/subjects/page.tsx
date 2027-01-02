@@ -3,7 +3,6 @@ import { createSubjectAction, deleteSubjectAction, updateSubjectAction } from ".
 import { lessons, questions, subjects } from "@/lib/db";
 import { TRACKS } from "@/lib/tracks";
 
-export const metadata = { title: "إدارة المواد | لوحة الأدمن" };
 export const dynamic = "force-dynamic";
 
 const CATEGORY_OPTIONS = [

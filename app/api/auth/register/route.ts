@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { registerUser, toPublicUser } from "@/lib/auth";
+import { isAdminUser, registerUser, toPublicUser } from "@/lib/auth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -30,7 +30,7 @@ export async function POST(request: Request) {
     return NextResponse.json({
       ok: true,
       user: toPublicUser(result.user),
-      redirect: result.user.role === "admin" ? "/admin" : "/dashboard",
+      redirect: isAdminUser(result.user) ? "/admin" : "/dashboard",
     });
   } catch (error) {
     console.error("[register]", error);

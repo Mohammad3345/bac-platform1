@@ -4,7 +4,6 @@ import { deleteBookAction } from "../actions";
 import { books, subjects } from "@/lib/db";
 import { formatDateTime } from "@/lib/utils";
 
-export const metadata = { title: "إدارة الكتب | لوحة الأدمن" };
 export const dynamic = "force-dynamic";
 
 const STATUS_META: Record<string, { label: string; className: string }> = {

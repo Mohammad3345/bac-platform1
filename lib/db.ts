@@ -160,7 +160,7 @@ async function runSeed(): Promise<void> {
   const existingUsers = await loadCollection<User>("users");
   const nextUsers = [...existingUsers];
 
-  if (!nextUsers.some((user) => user.email === config.adminEmail)) {
+  if (config.adminEmail && !nextUsers.some((user) => user.email === config.adminEmail)) {
     nextUsers.push({
       id: "usr_admin",
       name: "أ. محمد المعرّف (أدمن)",
@@ -173,9 +173,11 @@ async function runSeed(): Promise<void> {
   }
 
   // ترقية تلقائية لأي حساب يحمل بريد الأدمن
-  for (const user of nextUsers) {
-    if (user.email.toLowerCase() === config.adminEmail && user.role !== "admin") {
-      user.role = "admin";
+  if (config.adminEmail) {
+    for (const user of nextUsers) {
+      if (user.email.toLowerCase() === config.adminEmail && user.role !== "admin") {
+        user.role = "admin";
+      }
     }
   }
 

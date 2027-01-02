@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getCurrentUser } from "@/lib/auth";
+import { getCurrentUser, isAdminUser } from "@/lib/auth";
 import { books, invalidateSubjectCache, nowIso, subjects } from "@/lib/db";
 import { extractText } from "@/lib/extract";
 import { uid } from "@/lib/crypto";
@@ -12,8 +12,9 @@ const MAX_BYTES = 12 * 1024 * 1024;
 
 export async function POST(request: Request) {
   const user = await getCurrentUser();
-  if (!user || user.role !== "admin") {
-    return NextResponse.json({ ok: false, error: "هذه العملية للأدمن فقط" }, { status: 403 });
+  // غير الأدمن: 404 صامت حتى لا يُكشف وجود أي API خاص بالأدمن
+  if (!isAdminUser(user)) {
+    return NextResponse.json({ ok: false, error: "Not Found" }, { status: 404 });
   }
 
   try {

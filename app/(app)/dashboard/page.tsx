@@ -1,6 +1,6 @@
 import Link from "next/link";
 import StatCard from "@/components/StatCard";
-import { requireUser } from "@/lib/auth";
+import { isAdminUser, requireUser } from "@/lib/auth";
 import {
   attemptsForUser,
   books,
@@ -68,7 +68,7 @@ export default async function DashboardPage() {
               {track ? `${track.emoji} مسار ${track.name}` : "مسار غير محدد"}
             </span>
             <span className="chip bg-slate-100 text-slate-600">{subjectList.length} مادة متاحة لك</span>
-            {user.role === "admin" && (
+            {isAdminUser(user) && (
               <Link href="/admin" className="chip bg-amber-50 text-amber-700 hover:bg-amber-100">
                 لوحة الأدمن ←
               </Link>

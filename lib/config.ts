@@ -48,7 +48,8 @@ export function getConfig(): AppConfig {
   const jwtSecret = (process.env.JWT_SECRET || "").trim();
 
   return {
-    adminEmail: (process.env.ADMIN_EMAIL || "moalrefaey9@gmail.com").trim().toLowerCase(),
+    // يُقرأ من متغير البيئة فقط — لا يوجد أي بريد مكتوب داخل الكود
+    adminEmail: (process.env.ADMIN_EMAIL || "").trim().toLowerCase(),
     authSecret: authSecret || DEV_FALLBACK_SECRET,
     jwtSecret: jwtSecret || authSecret || DEV_FALLBACK_SECRET,
     databaseUrl: (process.env.DATABASE_URL || "").trim(),
