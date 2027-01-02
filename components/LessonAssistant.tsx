@@ -3,7 +3,7 @@
 import { useRef, useState } from "react";
 import MarkdownLite from "./MarkdownLite";
 
-type ChatMessage = { role: "assistant" | "user"; content: string; meta?: string };
+type ChatMessage = { role: "assistant" | "user"; content: string; meta?: string; notice?: string | null };
 
 type Summary = {
   points: string[];
@@ -79,6 +79,7 @@ export default function LessonAssistant({
         mode: AiMode;
         provider: AiProvider;
         model: string;
+        notice?: string | null;
       };
       if (!data.ok || !data.text) {
         setError(data.error ?? "تعذّر الحصول على رد المساعد");
@@ -90,6 +91,7 @@ export default function LessonAssistant({
           role: "assistant",
           content: data.text as string,
           meta: metaLabel({ cached: data.cached, mode: data.mode, provider: data.provider, model: data.model }),
+          notice: data.notice ?? null,
         },
       ]);
       setTimeout(() => endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" }), 60);
@@ -183,6 +185,11 @@ export default function LessonAssistant({
                   ) : (
                     <>
                       <MarkdownLite content={message.content} />
+                      {message.notice && (
+                        <p className="mt-2 rounded-lg bg-amber-50 px-2 py-1 text-[10px] font-semibold leading-5 text-amber-700">
+                          {message.notice} — تم الرد من المعلم المحلي الاحتياطي.
+                        </p>
+                      )}
                       {message.meta && (
                         <p className="mt-2 text-[10px] font-semibold text-slate-400">{message.meta}</p>
                       )}

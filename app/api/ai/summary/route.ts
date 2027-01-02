@@ -34,7 +34,7 @@ export async function POST(request: Request) {
       provider: result.provider,
       model: result.model,
       // عند فشل كل المزودين نعرض التلخيص المحلي مع تنبيه مهذّب للطالب
-      notice: result.unavailable ? BUSY_MESSAGE : null,
+      notice: result.notice ?? (result.unavailable ? BUSY_MESSAGE : null),
     });
   } catch (error) {
     console.error("[ai/summary]", error);
