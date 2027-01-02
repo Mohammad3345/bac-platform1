@@ -11,6 +11,7 @@ const TABS = [
   { href: "/admin/questions", label: "الأسئلة", emoji: "❓" },
   { href: "/admin/books", label: "الكتب", emoji: "📎" },
   { href: "/admin/users", label: "المستخدمون", emoji: "👥" },
+  { href: "/admin/roles", label: "إدارة الأدمن", emoji: "👑" },
   { href: "/admin/ai", label: "حالة AI", emoji: "🤖" },
 ];
 
@@ -30,7 +31,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
             <span className="chip bg-amber-50 text-amber-700">لوحة الأدمن</span>
           </div>
           <div className="flex items-center gap-2">
-            <span className="hidden text-xs text-slate-500 sm:block">{admin.email}</span>
+            <span className="hidden text-xs text-slate-500 sm:block">{admin.name}</span>
             <Link href="/?view=student" className="btn-ghost !px-3 !py-2 text-xs">
               ← العودة إلى واجهة الطالب
             </Link>

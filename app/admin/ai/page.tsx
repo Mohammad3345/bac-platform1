@@ -1,7 +1,9 @@
 import GeminiStatusCard, { failureLabel } from "@/components/admin/GeminiStatus";
 import StatCard from "@/components/StatCard";
+import { requireAdmin } from "@/lib/auth";
 import { aiCache, aiLogs, platformStats } from "@/lib/db";
 import { geminiSummary } from "@/lib/providers";
+import { getConfig } from "@/lib/config";
 import { formatDateTime } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
@@ -13,6 +15,8 @@ const KIND_LABEL: Record<string, string> = {
 };
 
 export default async function AdminProvidersPage() {
+  // حماية من قاعدة البيانات قبل أي قراءة بيانات
+  await requireAdmin();
   const [gemini, logs, cacheRows, stats] = await Promise.all([
     geminiSummary(),
     aiLogs.all(),
@@ -20,6 +24,7 @@ export default async function AdminProvidersPage() {
     platformStats(),
   ]);
 
+  const adminEmailConfigured = getConfig().adminEmail.length > 0;
   const recent = [...logs].sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1)).slice(0, 30);
   const geminiRequests = logs.filter((log) => log.provider === "gemini").length;
   const failures = logs.filter((log) => log.success === false).length;
@@ -65,6 +70,41 @@ export default async function AdminProvidersPage() {
         <div className="mt-3">
           <GeminiStatusCard summary={gemini} />
         </div>
+      </section>
+
+      <section className="card card-pad">
+        <h2 className="section-title">الإعدادات</h2>
+        <p className="mt-1 text-xs text-slate-500">
+          يُبيَّن وجود المتغيّر فقط — لا تُعرض أي قيمة سرية في الواجهة.
+        </p>
+        <div className="mt-3 grid gap-2 sm:grid-cols-2">
+          <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-3 py-2">
+            <span className="text-xs font-semibold text-slate-700">
+              بريد الأدمن الأساسي (ADMIN_EMAIL)
+            </span>
+            <span
+              className={`chip ${adminEmailConfigured ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-500"}`}
+            >
+              {adminEmailConfigured ? "مضاف ✓" : "غير مضاف"}
+            </span>
+          </div>
+          <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-3 py-2">
+            <span className="text-xs font-semibold text-slate-700">GEMINI_API_KEY</span>
+            <span
+              className={`chip ${gemini.hasKey ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-500"}`}
+            >
+              {gemini.hasKey ? "مضاف ✓" : "غير مضاف"}
+            </span>
+          </div>
+        </div>
+        <p className="mt-2 text-[11px] leading-6 text-slate-500">
+          <code className="rounded bg-slate-100 px-1">ADMIN_EMAIL</code> مسار استرجاع أولي فقط (Bootstrap):
+          أي حساب بهذا البريد يُرقّى إلى أدمن عند تسجيل الدخول، وإدارة الأدوار نفسها تتم من{" "}
+          <a href="/admin/roles" className="font-bold text-brand-700 hover:underline">
+            إدارة الأدمن
+          </a>
+          .
+        </p>
       </section>
 
       <section className="card card-pad">

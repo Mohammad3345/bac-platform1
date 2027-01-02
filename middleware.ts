@@ -1,14 +1,17 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getConfig } from "@/lib/config";
-import { SESSION_COOKIE_NAME, isAdminPayload, verifySessionEdge } from "@/lib/edge-auth";
+import { SESSION_COOKIE_NAME, verifySessionEdge } from "@/lib/edge-auth";
 
 /**
- * بوابة صامتة لمنطقة الأدمن على مستوى الحافة (Edge):
- * أي طلب إلى /admin/* أو /api/admin/* من غير أدمن يُرَدّ بـ 404 قبل أي رسم للصفحة،
- * فلا يتسرّب حتى عنوان الصفحة أو محتواها في حمولة الـ RSC.
+ * بوابة صامتة على مستوى الحافة (Edge) لمنطقة الأدمن.
  *
- * - غير مسجّل / جلسة غير صالحة / طالب → 404 (بدون 403 وبدون تحويل إلى /login).
- * - الأدمن → يمرّ، ثم يتحقق السيرفر مرة أخرى في app/admin/layout.tsx (requireAdmin).
+ * دورها: منع أي وصول بلا جلسة صالحة قبل رسم الصفحة (404 بدل 403/التحويل)،
+ * فلا يتسرّب عنوان اللوحة أو محتواها لزائر مجهول.
+ *
+ * ⚠️ قرار «أدمن أم لا» **لا يُتخذ هنا** اعتمادًا على role المخزّن في الجلسة:
+ * القرار النهائي من قاعدة البيانات في `requireAdmin()` داخل كل صفحة/Server Action،
+ * وفي مسارات `app/api/admin/*`. بذلك لا تهمّ قيمة role القديمة في الجلسة
+ * (ترقية أو إلغاء الصلاحية يسريان فورًا).
  */
 export const config = {
   matcher: ["/admin/:path*", "/api/admin/:path*"],
@@ -24,16 +27,15 @@ export async function middleware(request: NextRequest) {
 
   const token = request.cookies.get(SESSION_COOKIE_NAME)?.value;
   const payload = await verifySessionEdge(token, config.jwtSecret);
-  const admin = isAdminPayload(payload, config.adminEmail);
 
-  if (admin) return NextResponse.next();
+  if (payload) return NextResponse.next();
 
-  // API خاص بالأدمن → 404 بصيغة JSON
+  // API خاص بالأدمن بلا جلسة → 404 بصيغة JSON
   if (isApi) {
     return NextResponse.json({ ok: false, error: "Not Found" }, { status: 404 });
   }
 
-  // صفحة أدمن → صفحة 404 العادية (بدون أي كشف لوجود اللوحة)
+  // صفحة أدمن بلا جلسة → صفحة 404 العادية (بدون أي كشف لوجود اللوحة)
   const url = request.nextUrl.clone();
   url.pathname = HIDDEN_PATH;
   url.search = "";

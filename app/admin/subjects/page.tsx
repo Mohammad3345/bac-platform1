@@ -2,6 +2,7 @@ import SubmitButton from "@/components/SubmitButton";
 import { createSubjectAction, deleteSubjectAction, updateSubjectAction } from "../actions";
 import { lessons, questions, subjects } from "@/lib/db";
 import { TRACKS } from "@/lib/tracks";
+import { requireAdmin } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 
@@ -34,6 +35,8 @@ function TrackChecks({ selected }: { selected: string[] }) {
 }
 
 export default async function AdminSubjectsPage() {
+  // حماية من قاعدة البيانات قبل أي قراءة بيانات
+  await requireAdmin();
   const [allSubjects, allLessons, allQuestions] = await Promise.all([
     subjects.all(),
     lessons.all(),

@@ -5,6 +5,7 @@ import { SEED_SUBJECTS } from "./seed/subjects";
 import { SEED_LESSONS } from "./seed/lessons";
 import { SEED_QUESTIONS } from "./seed/questions";
 import type {
+  AdminAuditEntry,
   AiCacheRow,
   AiLog,
   AiProviderStatus,
@@ -101,6 +102,8 @@ export const mistakes = collection<Mistake>("mistakes");
 export const aiCache = collection<AiCacheRow>("ai_cache");
 export const aiLogs = collection<AiLog>("ai_logs");
 export const aiProviderStatus = collection<AiProviderStatus>("ai_provider_status");
+/** جدول admin_audit_log — سجل كل عمليات ترقية/إلغاء الأدمن */
+export const adminAuditLog = collection<AdminAuditEntry>("admin_audit_log");
 
 /* -------------------------------- البذر -------------------------------- */
 
@@ -172,7 +175,13 @@ async function runSeed(): Promise<void> {
     });
   }
 
-  // ترقية تلقائية لأي حساب يحمل بريد الأدمن
+  // تطبيع الأدوار: أي قيمة غير 'admin' أو المفقودة تُعتبر 'student' (القيمة الافتراضية)
+  for (const user of nextUsers) {
+    const role = (user as { role?: string }).role;
+    if (role !== "admin" && role !== "student") user.role = "student";
+  }
+
+  // ترقية تلقائية لأي حساب يحمل بريد الأدمن (مسار الاسترجاع الأولي)
   if (config.adminEmail) {
     for (const user of nextUsers) {
       if (user.email.toLowerCase() === config.adminEmail && user.role !== "admin") {

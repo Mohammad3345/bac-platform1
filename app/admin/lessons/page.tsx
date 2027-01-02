@@ -2,10 +2,13 @@ import SubmitButton from "@/components/SubmitButton";
 import { createLessonAction, deleteLessonAction, updateLessonAction } from "../actions";
 import { lessons, questions, subjects } from "@/lib/db";
 import { formatDate } from "@/lib/utils";
+import { requireAdmin } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 
 export default async function AdminLessonsPage() {
+  // حماية من قاعدة البيانات قبل أي قراءة بيانات
+  await requireAdmin();
   const [allSubjects, allLessons, allQuestions] = await Promise.all([
     subjects.all(),
     lessons.all(),

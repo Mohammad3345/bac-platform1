@@ -4,6 +4,7 @@ import { cache } from "react";
 import { getConfig } from "./config";
 import { hashPassword, signToken, uid, verifyPassword, verifyToken } from "./crypto";
 import { DEMO_STUDENT_EMAIL, ensureSeeded, getUserByEmail, getUserById, nowIso, users } from "./db";
+import { bootstrapAdminByEmail } from "./roles";
 import type { TrackId, User } from "./types";
 
 export const SESSION_COOKIE = "bac_session";
@@ -66,13 +67,11 @@ export async function requireUser(): Promise<User> {
 
 /**
  * هل هذا المستخدم أدمن؟
- * أدمن إذا كان role = 'admin' أو كان بريده مطابقًا لـ ADMIN_EMAIL (من متغير البيئة فقط).
+ * القرار من قاعدة البيانات فقط: العمود `role` في مجموعة users.
+ * (ADMIN_EMAIL مسار استرجاع أولي يُرقّي الحساب عند تسجيل الدخول، ولا يُستخدم كتفويض مباشر)
  */
 export function isAdminUser(user: User | null | undefined): boolean {
-  if (!user) return false;
-  if (user.role === "admin") return true;
-  const adminEmail = getConfig().adminEmail;
-  return adminEmail.length > 0 && user.email.trim().toLowerCase() === adminEmail;
+  return user?.role === "admin";
 }
 
 /**
@@ -112,21 +111,23 @@ export async function registerUser(input: {
   const existing = await getUserByEmail(email);
   if (existing) return { ok: false, error: "هذا البريد مسجّل بالفعل، جرّب تسجيل الدخول", field: "email" };
 
-  const config = getConfig();
   const user: User = {
     id: uid("usr"),
     name,
     email,
     passwordHash: hashPassword(password),
-    role: email === config.adminEmail ? "admin" : "student",
+    // الدور الافتراضي طالب — الترقية عبر لوحة الأدمن أو مسار الاسترجاع عند الدخول
+    role: "student",
     track: track as TrackId,
     createdAt: nowIso(),
     lastLoginAt: nowIso(),
   };
 
   await users.insert(user);
-  await createSession(user);
-  return { ok: true, user };
+  // نفس مسار الاسترجاع الأولي عند التسجيل (إن كان البريد = ADMIN_EMAIL)
+  const bootstrapped = await bootstrapAdminByEmail(user, getConfig().adminEmail);
+  await createSession(bootstrapped);
+  return { ok: true, user: bootstrapped };
 }
 
 export async function loginUser(email: string, password: string): Promise<AuthResult> {
@@ -144,11 +145,11 @@ export async function loginUser(email: string, password: string): Promise<AuthRe
     };
   }
 
-  const config = getConfig();
-  const patch: Partial<User> = { lastLoginAt: nowIso() };
-  if (user.email === config.adminEmail && user.role !== "admin") patch.role = "admin";
-  const updated = (await users.update(user.id, patch)) ?? user;
+  // مسار الاسترجاع الأولي: بريد = ADMIN_EMAIL → ترقية تلقائية عند كل دخول (مع تسجيلها في السجل)
+  const bootstrapped = await bootstrapAdminByEmail(user, getConfig().adminEmail);
+  const updated = (await users.update(bootstrapped.id, { lastLoginAt: nowIso() })) ?? bootstrapped;
 
+  // الجلسة تُبنى بالدور المحدَّث من قاعدة البيانات
   await createSession(updated);
   return { ok: true, user: updated };
 }
