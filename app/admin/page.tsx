@@ -1,5 +1,6 @@
 import Link from "next/link";
 import StatCard from "@/components/StatCard";
+import { requireAdmin } from "@/lib/auth";
 import GeminiStatusCard from "@/components/admin/GeminiStatus";
 import { platformStats, users, aiCache, aiLogs, attempts } from "@/lib/db";
 import { geminiSummary } from "@/lib/providers";
@@ -8,6 +9,8 @@ import { formatDateTime } from "@/lib/utils";
 export const dynamic = "force-dynamic";
 
 export default async function AdminOverviewPage() {
+  // حماية من قاعدة البيانات قبل أي قراءة بيانات
+  await requireAdmin();
   const [stats, allUsers, cacheRows, logs, allAttempts, gemini] = await Promise.all([
     platformStats(),
     users.all(),
@@ -43,6 +46,9 @@ export default async function AdminOverviewPage() {
           </Link>
           <Link href="/admin/questions" className="btn-ghost !py-2 text-xs">
             ❓ إضافة سؤال
+          </Link>
+          <Link href="/admin/roles" className="btn-ghost !py-2 text-xs">
+            👑 إدارة الأدمن
           </Link>
         </div>
       </header>

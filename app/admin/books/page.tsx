@@ -3,6 +3,7 @@ import UploadBookForm from "@/components/admin/UploadBookForm";
 import { deleteBookAction } from "../actions";
 import { books, subjects } from "@/lib/db";
 import { formatDateTime } from "@/lib/utils";
+import { requireAdmin } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 
@@ -13,6 +14,8 @@ const STATUS_META: Record<string, { label: string; className: string }> = {
 };
 
 export default async function AdminBooksPage() {
+  // حماية من قاعدة البيانات قبل أي قراءة بيانات
+  await requireAdmin();
   const [allBooks, allSubjects] = await Promise.all([books.all(), subjects.all()]);
   const sortedSubjects = [...allSubjects].sort((a, b) => a.order - b.order);
   const subjectName = new Map(allSubjects.map((subject) => [subject.id, subject.name]));

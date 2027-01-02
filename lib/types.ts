@@ -173,6 +173,18 @@ export type AiProviderStatus = {
   updatedAt: string;
 };
 
+/** سجل عمليات الأدوار (ترقية/إلغاء أدمن) — جدول admin_audit_log */
+export type AdminAuditAction = "promote" | "demote";
+
+export type AdminAuditEntry = {
+  id: string;
+  /** من قام بالعملية (usr_xxx) أو "system" في حالة الاسترجاع الأولي عبر ADMIN_EMAIL */
+  actorId: string;
+  targetUserId: string;
+  action: AdminAuditAction;
+  createdAt: string;
+};
+
 export type CollectionName =
   | "users"
   | "subjects"
@@ -183,4 +195,5 @@ export type CollectionName =
   | "mistakes"
   | "ai_cache"
   | "ai_logs"
-  | "ai_provider_status";
+  | "ai_provider_status"
+  | "admin_audit_log";

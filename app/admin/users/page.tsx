@@ -1,4 +1,6 @@
+import Link from "next/link";
 import StatCard from "@/components/StatCard";
+import { requireAdmin } from "@/lib/auth";
 import { attempts, mistakes, platformStats, users } from "@/lib/db";
 import { TRACK_LABELS } from "@/lib/tracks";
 import { formatDate } from "@/lib/utils";
@@ -6,6 +8,8 @@ import { formatDate } from "@/lib/utils";
 export const dynamic = "force-dynamic";
 
 export default async function AdminUsersPage() {
+  // حماية من قاعدة البيانات قبل أي قراءة بيانات
+  await requireAdmin();
   const [allUsers, allAttempts, allMistakes, stats] = await Promise.all([
     users.all(),
     attempts.all(),
@@ -37,8 +41,12 @@ export default async function AdminUsersPage() {
       <header>
         <h1 className="font-display text-2xl font-extrabold text-slate-900">المستخدمون</h1>
         <p className="mt-1 text-sm text-slate-500">
-          {stats.users} حسابًا — أي حساب يسجّل ببريد <code className="rounded bg-slate-100 px-1">ADMIN_EMAIL</code>{" "}
-          يُرقّى تلقائيًا إلى أدمن.
+          {stats.users} حسابًا — إدارة الأدوار (ترقية/إلغاء) من{" "}
+          <Link href="/admin/roles" className="font-bold text-amber-700 hover:underline">
+            إدارة الأدمن
+          </Link>
+          . الدور محفوظ في قاعدة البيانات، و<code className="rounded bg-slate-100 px-1">ADMIN_EMAIL</code>{" "}
+          مسار استرجاع أولي فقط.
         </p>
       </header>
 

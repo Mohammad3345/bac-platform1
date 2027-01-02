@@ -1,6 +1,7 @@
 import SubmitButton from "@/components/SubmitButton";
 import { createQuestionAction, deleteQuestionAction, updateQuestionAction } from "../actions";
 import { lessons, questions, subjects } from "@/lib/db";
+import { requireAdmin } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 
@@ -11,6 +12,8 @@ const DIFFICULTY_LABEL: Record<string, string> = {
 };
 
 export default async function AdminQuestionsPage() {
+  // حماية من قاعدة البيانات قبل أي قراءة بيانات
+  await requireAdmin();
   const [allSubjects, allLessons, allQuestions] = await Promise.all([
     subjects.all(),
     lessons.all(),
