@@ -9,7 +9,32 @@ type Summary = {
   points: string[];
   terms: { term: string; meaning: string }[];
   meta: string;
+  notice?: string | null;
 };
+
+type AiMode = "ai" | "local" | "unavailable";
+type AiProvider = "gemini" | "openrouter" | "local" | null;
+
+const PROVIDER_LABEL: Record<string, string> = {
+  gemini: "🤖 Google Gemini",
+  openrouter: "🛰️ OpenRouter",
+  local: "🧑‍🏫 معلم محلي احتياطي",
+};
+
+function metaLabel(data: {
+  cached: boolean;
+  mode: AiMode;
+  provider: AiProvider;
+  model?: string;
+}) {
+  const parts = [
+    data.mode === "unavailable"
+      ? "⏳ المزودون مشغولون"
+      : PROVIDER_LABEL[data.provider ?? "local"] ?? "🤖 مساعد ذكي",
+  ];
+  if (data.cached) parts.push("⚡ من الكاش");
+  return parts.join(" · ");
+}
 
 export default function LessonAssistant({
   lessonId,
@@ -34,12 +59,6 @@ export default function LessonAssistant({
   const [error, setError] = useState("");
   const endRef = useRef<HTMLDivElement | null>(null);
 
-  function metaLabel(data: { cached: boolean; mode: "ai" | "local"; model: string }) {
-    const parts = [data.mode === "ai" ? "🤖 Gemini" : "🧑‍🏫 معلم محلي احتياطي"];
-    if (data.cached) parts.push("⚡ من الكاش");
-    return parts.join(" · ");
-  }
-
   async function send(questionText?: string) {
     const question = (questionText ?? input).trim();
     if (!question || loading) return;
@@ -58,7 +77,8 @@ export default function LessonAssistant({
         text?: string;
         error?: string;
         cached: boolean;
-        mode: "ai" | "local";
+        mode: AiMode;
+        provider: AiProvider;
         model: string;
       };
       if (!data.ok || !data.text) {
@@ -67,7 +87,11 @@ export default function LessonAssistant({
       }
       setMessages((previous) => [
         ...previous,
-        { role: "assistant", content: data.text as string, meta: metaLabel(data) },
+        {
+          role: "assistant",
+          content: data.text as string,
+          meta: metaLabel({ cached: data.cached, mode: data.mode, provider: data.provider, model: data.model }),
+        },
       ]);
       setTimeout(() => endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" }), 60);
     } catch {
@@ -92,8 +116,10 @@ export default function LessonAssistant({
         points: string[];
         terms: { term: string; meaning: string }[];
         cached: boolean;
-        mode: "ai" | "local";
+        mode: AiMode;
+        provider: AiProvider;
         model: string;
+        notice?: string | null;
       };
       if (!data.ok) {
         setError(data.error ?? "تعذّر تلخيص الدرس");
@@ -102,7 +128,8 @@ export default function LessonAssistant({
       setSummary({
         points: data.points,
         terms: data.terms,
-        meta: metaLabel(data),
+        meta: metaLabel({ cached: data.cached, mode: data.mode, provider: data.provider, model: data.model }),
+        notice: data.notice ?? null,
       });
     } catch {
       setError("تعذّر الاتصال بالخادم");
@@ -213,8 +240,8 @@ export default function LessonAssistant({
           </form>
           {error && <p className="mt-2 text-xs font-semibold text-rose-600">{error}</p>}
           <p className="mt-2 text-[11px] leading-5 text-slate-400">
-            المساعد لا يعطي الإجابة النهائية أبدًا؛ يشرح الخطوات ويسأل سؤالًا وسيطًا. الردود تُخزَّن في
-            الكاش ٣٠ يومًا لتقليل التكلفة.
+            المساعد لا يعطي الإجابة النهائية أبدًا؛ يشرح الخطوات ويسأل سؤالًا وسيطًا. الطلبات تمر على
+            Gemini أولًا ثم OpenRouter تلقائيًا عند الفشل، والردود تُخزَّن في الكاش ٣٠ يومًا.
           </p>
         </div>
       ) : (
@@ -222,6 +249,11 @@ export default function LessonAssistant({
           {summaryLoading && <p className="text-sm text-slate-500">جارٍ تلخيص الدرس…</p>}
           {!summaryLoading && summary && (
             <div className="space-y-4">
+              {summary.notice && (
+                <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800">
+                  {summary.notice} — تم عرض تلخيص محلي مبني على محتوى الدرس.
+                </p>
+              )}
               <div>
                 <h3 className="font-display text-base font-bold text-slate-900">٥ نقاط أساسية</h3>
                 <ol className="mt-2 space-y-1.5 text-sm leading-7 text-slate-700">

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { generateAiExam, type AiExam, type AiExamQuestion } from "@/lib/ai";
 import { getCurrentUser } from "@/lib/auth";
+import { BUSY_MESSAGE } from "@/lib/config";
 import { booksForSubject, lessons, nowIso, questions, subjects } from "@/lib/db";
 import { sample, toClientQuestion } from "@/lib/learning";
 import { uid } from "@/lib/crypto";
@@ -144,7 +145,9 @@ export async function POST(request: Request) {
       questions: persisted.map((question) => toClientQuestion(question)),
       cached: exam.cached,
       mode: exam.mode,
+      provider: exam.provider,
       model: exam.model,
+      notice: exam.unavailable ? BUSY_MESSAGE : null,
     });
   } catch (error) {
     console.error("[ai/exam]", error);

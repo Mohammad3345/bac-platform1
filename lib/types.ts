@@ -122,6 +122,7 @@ export type AiCacheRow = {
   promptHash: string;
   responseText: string;
   model: string;
+  provider?: AiProviderRef | null;
   subjectId: string | null;
   lessonId: string | null;
   createdAt: string;
@@ -129,14 +130,47 @@ export type AiCacheRow = {
   hitCount: number;
 };
 
+export type AiProviderId = "gemini" | "openrouter";
+export type AiProviderRef = AiProviderId | "local";
+
+export type AiFailureType =
+  | "no_key"
+  | "cooldown"
+  | "rate_limit"
+  | "quota"
+  | "unauthorized"
+  | "server_error"
+  | "timeout"
+  | "network_error"
+  | "invalid_response"
+  | "unknown";
+
 export type AiLog = {
   id: string;
   userId: string | null;
   kind: "chat" | "summary" | "exam";
   cached: boolean;
   model: string;
+  provider?: AiProviderRef | null;
+  success?: boolean;
+  errorType?: AiFailureType | null;
   subjectId: string | null;
   createdAt: string;
+};
+
+/** حالة كل مزود: نجاحات/فشل/تهدئة — تُعرض في لوحة الأدمن */
+export type AiProviderStatus = {
+  id: string;
+  provider: AiProviderId;
+  successCount: number;
+  failureCount: number;
+  quotaCount: number;
+  lastErrorType: AiFailureType | null;
+  lastErrorAt: string | null;
+  lastSuccessAt: string | null;
+  lastModel: string | null;
+  cooldownUntil: string | null;
+  updatedAt: string;
 };
 
 export type CollectionName =
@@ -148,4 +182,5 @@ export type CollectionName =
   | "attempts"
   | "mistakes"
   | "ai_cache"
-  | "ai_logs";
+  | "ai_logs"
+  | "ai_provider_status";
