@@ -1,52 +1,50 @@
 import OpenAI from "openai";
 import {
+  AI_LOW_TEMPERATURE,
   AI_REQUEST_TIMEOUT_MS,
+  AI_RETRY_DELAY_MS,
+  AI_PROVIDER,
   BUSY_MESSAGE,
   PROVIDER_COOLDOWN_MS,
-  configuredProviders,
-  getConfig,
-  getProviders,
-  type ProviderId,
-  type ProviderSettings,
+  getGemini,
+  hasAiKey,
+  type GeminiSettings,
 } from "./config";
 import { aiProviderStatus, nowIso } from "./db";
 import type { AiFailureType, AiProviderStatus } from "./types";
 
 /* ----------------------------- حالة التهدئة ----------------------------- */
 
-const GLOBAL = globalThis as unknown as { __bacCooldown?: Map<string, number> };
-const cooldownMemory: Map<string, number> = (GLOBAL.__bacCooldown ??= new Map());
+const GLOBAL = globalThis as unknown as { __geminiCooldownUntil?: number };
+let cooldownUntil: number = GLOBAL.__geminiCooldownUntil ?? 0;
 
-export function isCoolingDown(provider: ProviderId, at: number = Date.now()): boolean {
-  // مصدر سريع في الذاكرة + مصدر دائم في قاعدة البيانات (يُقرأ عند كل فحص)
-  const memoryUntil = cooldownMemory.get(provider) ?? 0;
-  return memoryUntil > at;
+function setMemoryCooldown(until: number): void {
+  cooldownUntil = until;
+  GLOBAL.__geminiCooldownUntil = until;
 }
 
-export function cooldownRemainingSeconds(provider: ProviderId): number {
-  const until = cooldownMemory.get(provider) ?? 0;
-  return Math.max(0, Math.ceil((until - Date.now()) / 1000));
+export function isCoolingDown(at: number = Date.now()): boolean {
+  return cooldownUntil > at;
 }
 
-export function startCooldown(provider: ProviderId, ms: number = PROVIDER_COOLDOWN_MS): number {
+export function cooldownRemainingSeconds(): number {
+  return Math.max(0, Math.ceil((cooldownUntil - Date.now()) / 1000));
+}
+
+export function startCooldown(ms: number = PROVIDER_COOLDOWN_MS): number {
   const until = Date.now() + ms;
-  cooldownMemory.set(provider, until);
+  setMemoryCooldown(until);
   return until;
 }
 
-export function clearCooldown(provider: ProviderId): void {
-  cooldownMemory.delete(provider);
+export function clearCooldown(): void {
+  setMemoryCooldown(0);
 }
 
 /* --------------------------- تصنيف الأخطاء --------------------------- */
 
 export function classifyError(error: unknown): { type: AiFailureType; status?: number; isQuota: boolean } {
-  const err = error as {
-    status?: number;
-    code?: string;
-    name?: string;
-    message?: string;
-  };
+  const err = error as { status?: number; code?: string; name?: string; message?: string };
   const status = typeof err?.status === "number" ? err.status : undefined;
   const name = String(err?.name ?? "");
   const code = String(err?.code ?? "").toLowerCase();
@@ -65,12 +63,23 @@ export function classifyError(error: unknown): { type: AiFailureType; status?: n
   return { type: "unknown", status, isQuota: false };
 }
 
-/* --------------------------- سجل حالة المزودين --------------------------- */
+/** الأخطاء التي تستحق إعادة محاولة واحدة بعد ثانيتين */
+export function isRetryableError(type: AiFailureType, status?: number): boolean {
+  if (type === "timeout" || type === "network_error") return true;
+  if (status === 429 || status === 402 || status === 401 || status === 500 || status === 503) return true;
+  return type === "server_error" || type === "rate_limit" || type === "quota";
+}
 
-function emptyStatus(provider: ProviderId): AiProviderStatus {
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/* --------------------------- سجل حالة المزود --------------------------- */
+
+function emptyStatus(): AiProviderStatus {
   return {
-    id: `provider_${provider}`,
-    provider,
+    id: `provider_${AI_PROVIDER}`,
+    provider: AI_PROVIDER,
     successCount: 0,
     failureCount: 0,
     quotaCount: 0,
@@ -83,56 +92,54 @@ function emptyStatus(provider: ProviderId): AiProviderStatus {
   };
 }
 
-export async function getProviderStatuses(): Promise<AiProviderStatus[]> {
+export async function getProviderStatus(): Promise<AiProviderStatus> {
   const rows = await aiProviderStatus.all();
-  return getProviders().map((provider) => {
-    const found = rows.find((row) => row.provider === provider.id);
-    if (!found) return emptyStatus(provider.id);
-    // مزامنة التهدئة بين الذاكرة وقاعدة البيانات
-    if (found.cooldownUntil) {
-      const until = new Date(found.cooldownUntil).getTime();
-      if (until > Date.now()) {
-        const current = cooldownMemory.get(provider.id) ?? 0;
-        if (until > current) cooldownMemory.set(provider.id, until);
-      } else if ((cooldownMemory.get(provider.id) ?? 0) <= Date.now()) {
-        cooldownMemory.delete(provider.id);
-      }
-    }
-    return found;
-  });
+  const found = rows.find((row) => row.provider === AI_PROVIDER);
+  if (!found) return emptyStatus();
+
+  // مزامنة التهدئة المحفوظة في قاعدة البيانات مع الذاكرة
+  if (found.cooldownUntil) {
+    const until = new Date(found.cooldownUntil).getTime();
+    if (until > Date.now() && until > cooldownUntil) setMemoryCooldown(until);
+    if (until <= Date.now() && cooldownUntil <= Date.now()) setMemoryCooldown(0);
+  }
+  return found;
 }
 
-async function recordProviderOutcome(
-  provider: ProviderId,
-  outcome: {
-    success: boolean;
-    model: string;
-    errorType?: AiFailureType;
-    isQuota?: boolean;
-    cooldownUntil?: number | null;
-  },
-): Promise<void> {
-  const rows = await aiProviderStatus.all();
-  const existing = rows.find((row) => row.provider === provider) ?? emptyStatus(provider);
-  const stamp = nowIso();
+async function recordOutcome(outcome: {
+  success: boolean;
+  model: string;
+  errorType?: AiFailureType;
+  isQuota?: boolean;
+  cooldownUntil?: number | null;
+}): Promise<void> {
+  try {
+    const rows = await aiProviderStatus.all();
+    const existing = rows.find((row) => row.provider === AI_PROVIDER) ?? emptyStatus();
+    const stamp = nowIso();
 
-  const patch: Partial<AiProviderStatus> = {
-    successCount: existing.successCount + (outcome.success ? 1 : 0),
-    failureCount: existing.failureCount + (outcome.success ? 0 : 1),
-    quotaCount: existing.quotaCount + (!outcome.success && outcome.isQuota ? 1 : 0),
-    lastErrorType: outcome.success ? existing.lastErrorType : outcome.errorType ?? "unknown",
-    lastErrorAt: outcome.success ? existing.lastErrorAt : stamp,
-    lastSuccessAt: outcome.success ? stamp : existing.lastSuccessAt,
-    lastModel: outcome.success ? outcome.model : existing.lastModel,
-    cooldownUntil:
-      outcome.cooldownUntil != null ? new Date(outcome.cooldownUntil).toISOString() : existing.cooldownUntil,
-    updatedAt: stamp,
-  };
+    const patch: Partial<AiProviderStatus> = {
+      successCount: existing.successCount + (outcome.success ? 1 : 0),
+      failureCount: existing.failureCount + (outcome.success ? 0 : 1),
+      quotaCount: existing.quotaCount + (!outcome.success && outcome.isQuota ? 1 : 0),
+      lastErrorType: outcome.success ? existing.lastErrorType : outcome.errorType ?? "unknown",
+      lastErrorAt: outcome.success ? existing.lastErrorAt : stamp,
+      lastSuccessAt: outcome.success ? stamp : existing.lastSuccessAt,
+      lastModel: outcome.success ? outcome.model : existing.lastModel,
+      cooldownUntil:
+        outcome.cooldownUntil != null
+          ? new Date(outcome.cooldownUntil).toISOString()
+          : existing.cooldownUntil,
+      updatedAt: stamp,
+    };
 
-  if (existing.id && rows.some((row) => row.id === existing.id)) {
-    await aiProviderStatus.update(existing.id, patch);
-  } else {
-    await aiProviderStatus.insert({ ...emptyStatus(provider), ...patch });
+    if (existing.id && rows.some((row) => row.id === existing.id)) {
+      await aiProviderStatus.update(existing.id, patch);
+    } else {
+      await aiProviderStatus.insert({ ...emptyStatus(), ...patch });
+    }
+  } catch (error) {
+    console.error("[ai] تعذّر تحديث حالة المزود:", error);
   }
 }
 
@@ -141,19 +148,22 @@ async function recordProviderOutcome(
 export type AiTaskType = "chat" | "summary" | "exam" | "quick";
 
 export type AttemptRecord = {
-  provider: ProviderId | "local";
+  provider: AiProviderIdLocal;
   model: string;
   success: boolean;
   errorType?: AiFailureType;
   status?: number;
+  temperature?: number;
 };
+
+type AiProviderIdLocal = "gemini";
 
 export type CallAiParams<T> = {
   system: string;
   user: string;
   temperature?: number;
   taskType: AiTaskType;
-  /** مُحلّل اختياري للتحقق من صحة الرد (مثل مهام JSON) — إن فشل ننتقل للمزود التالي */
+  /** مُحلّل اختياري لمهام JSON — إن أعاد null نعيد المحاولة بدرجة حرارة أقل */
   parse?: (text: string) => T | null;
 };
 
@@ -161,7 +171,7 @@ export type CallAiSuccess<T> = {
   ok: true;
   text: string;
   value: T;
-  provider: ProviderId;
+  provider: "gemini";
   model: string;
   attempts: AttemptRecord[];
 };
@@ -171,148 +181,191 @@ export type CallAiFailure = {
   /** رسالة عربية آمنة للطالب بدون أي تفاصيل تقنية */
   text: string;
   attempts: AttemptRecord[];
-  hasConfiguredProvider: boolean;
+  hasKey: boolean;
   errorType: AiFailureType;
 };
 
-let clientCache: Map<string, OpenAI> = new Map();
+let clientCache: { key: string; client: OpenAI } | null = null;
 
-function getClient(provider: ProviderSettings): OpenAI {
-  const key = `${provider.id}:${provider.baseUrl}:${provider.model}:${provider.apiKey.slice(0, 6)}`;
-  const cached = clientCache.get(key);
-  if (cached) return cached;
+function getClient(gemini: GeminiSettings): OpenAI {
+  const key = `${gemini.baseUrl}:${gemini.model}:${gemini.apiKey.slice(0, 6)}`;
+  if (clientCache?.key === key) return clientCache.client;
   const client = new OpenAI({
-    apiKey: provider.apiKey,
-    baseURL: provider.baseUrl,
+    apiKey: gemini.apiKey,
+    baseURL: gemini.baseUrl,
     timeout: AI_REQUEST_TIMEOUT_MS,
     maxRetries: 0,
-    defaultHeaders: provider.extraHeaders,
   });
-  clientCache.set(key, client);
+  clientCache = { key, client };
   return client;
 }
 
-/**
- * الدالة الموحّدة لاستدعاء الذكاء الاصطناعي.
- * ترتيب المحاولة يتبع AI_PROVIDER_ORDER، ومع أي فشل (429/402/401/5xx/timeout/network/مفتاح غائب)
- * ننتقل تلقائيًا إلى المزود التالي. عند فشل الجميع تُعاد رسالة عربية آمنة.
- */
-export async function callAI<T = string>(params: CallAiParams<T>): Promise<CallAiSuccess<T> | CallAiFailure> {
-  const attempts: AttemptRecord[] = [];
-  const providers = getProviders();
-  const usable = providers.filter((provider) => provider.apiKey.length > 0);
+async function requestCompletion(
+  gemini: GeminiSettings,
+  params: CallAiParams<unknown>,
+  temperature: number,
+): Promise<string> {
+  const client = getClient(gemini);
+  const response = await client.chat.completions.create(
+    {
+      model: gemini.model,
+      messages: [
+        { role: "system", content: params.system },
+        { role: "user", content: params.user },
+      ],
+      temperature,
+      max_tokens: 1600,
+    },
+    { timeout: AI_REQUEST_TIMEOUT_MS, maxRetries: 0 },
+  );
+  return response.choices?.[0]?.message?.content?.trim() ?? "";
+}
 
-  if (usable.length === 0) {
-    const failure: CallAiFailure = {
+/**
+ * الدالة الموحّدة لاستدعاء Google Gemini.
+ * - مهلة 25 ثانية لكل طلب.
+ * - عند 429/402/401/500/503/timeout/network: إعادة محاولة واحدة بعد ثانيتين.
+ * - عند رد غير صالح لمهام JSON: إعادة محاولة واحدة بدرجة حرارة 0.2.
+ * - عند فشل كل المحاولات: رسالة عربية آمنة «المساعد مشغول حاليًا، جرّب بعد قليل».
+ */
+export async function callAI<T = string>(
+  params: CallAiParams<T>,
+): Promise<CallAiSuccess<T> | CallAiFailure> {
+  const attempts: AttemptRecord[] = [];
+  const gemini = getGemini();
+
+  if (!hasAiKey() || gemini.apiKey.length === 0) {
+    return {
       ok: false,
       text: BUSY_MESSAGE,
       attempts,
-      hasConfiguredProvider: false,
+      hasKey: false,
       errorType: "no_key",
     };
-    return failure;
   }
 
-  for (const provider of providers) {
-    // لا مفتاح → تجاهل المزود بصمت
-    if (provider.apiKey.length === 0) {
-      attempts.push({ provider: provider.id, model: provider.model, success: false, errorType: "no_key" });
-      continue;
-    }
+  if (isCoolingDown()) {
+    return {
+      ok: false,
+      text: BUSY_MESSAGE,
+      attempts: [
+        { provider: AI_PROVIDER, model: gemini.model, success: false, errorType: "cooldown" },
+      ],
+      hasKey: true,
+      errorType: "cooldown",
+    };
+  }
 
-    // تهدئة سارية → تخطّي سريع
-    if (isCoolingDown(provider.id)) {
-      attempts.push({ provider: provider.id, model: provider.model, success: false, errorType: "cooldown" });
-      continue;
-    }
+  const baseTemperature = params.temperature ?? 0.4;
+  let temperature = baseTemperature;
+  let requestRetryUsed = false;
+  let lowTempRetryUsed = false;
+  let lastErrorType: AiFailureType = "unknown";
+  let quotaFailure = false;
 
+  const maxAttempts = 5; // سقف أمان داخلي (طلب + إعادة + إعادة بدرجة حرارة أقل)
+
+  for (let attemptIndex = 0; attemptIndex < maxAttempts; attemptIndex += 1) {
     try {
-      const client = getClient(provider);
-      const response = await client.chat.completions.create(
-        {
-          model: provider.model,
-          messages: [
-            { role: "system", content: params.system },
-            { role: "user", content: params.user },
-          ],
-          temperature: params.temperature ?? 0.4,
-          max_tokens: 1600,
-        },
-        { timeout: AI_REQUEST_TIMEOUT_MS, maxRetries: 0 },
-      );
+      const text = await requestCompletion(gemini, params, temperature);
 
-      const text = response.choices?.[0]?.message?.content?.trim() ?? "";
-      if (!text) throw Object.assign(new Error("empty response"), { name: "EmptyResponse" });
+      if (!text) {
+        throw Object.assign(new Error("empty response"), { name: "EmptyResponse" });
+      }
 
       if (params.parse) {
         const parsed = params.parse(text);
         if (parsed === null) {
           attempts.push({
-            provider: provider.id,
-            model: provider.model,
+            provider: AI_PROVIDER,
+            model: gemini.model,
             success: false,
             errorType: "invalid_response",
+            temperature,
           });
-          await recordProviderOutcome(provider.id, {
-            success: false,
-            model: provider.model,
-            errorType: "invalid_response",
-          });
-          continue;
+          lastErrorType = "invalid_response";
+          if (!lowTempRetryUsed) {
+            // إعادة المحاولة مرة واحدة بدرجة حرارة أقل لتحسين الالتزام بصيغة JSON
+            lowTempRetryUsed = true;
+            temperature = AI_LOW_TEMPERATURE;
+            continue;
+          }
+          break;
         }
-        attempts.push({ provider: provider.id, model: provider.model, success: true });
-        clearCooldown(provider.id);
-        await recordProviderOutcome(provider.id, { success: true, model: provider.model });
+
+        attempts.push({
+          provider: AI_PROVIDER,
+          model: gemini.model,
+          success: true,
+          temperature,
+        });
+        clearCooldown();
+        await recordOutcome({ success: true, model: gemini.model });
         return {
           ok: true,
           text,
           value: parsed,
-          provider: provider.id,
-          model: provider.model,
+          provider: AI_PROVIDER,
+          model: gemini.model,
           attempts,
         };
       }
 
-      attempts.push({ provider: provider.id, model: provider.model, success: true });
-      clearCooldown(provider.id);
-      await recordProviderOutcome(provider.id, { success: true, model: provider.model });
+      attempts.push({ provider: AI_PROVIDER, model: gemini.model, success: true, temperature });
+      clearCooldown();
+      await recordOutcome({ success: true, model: gemini.model });
       return {
         ok: true,
         text,
         value: text as unknown as T,
-        provider: provider.id,
-        model: provider.model,
+        provider: AI_PROVIDER,
+        model: gemini.model,
         attempts,
       };
     } catch (error) {
       const { type, status, isQuota } = classifyError(error);
-      const cooldownUntil = isQuota ? startCooldown(provider.id) : null;
-
-      attempts.push({ provider: provider.id, model: provider.model, success: false, errorType: type, status });
-      await recordProviderOutcome(provider.id, {
+      lastErrorType = type;
+      quotaFailure = quotaFailure || isQuota;
+      attempts.push({
+        provider: AI_PROVIDER,
+        model: gemini.model,
         success: false,
-        model: provider.model,
         errorType: type,
-        isQuota,
-        cooldownUntil,
+        status,
+        temperature,
       });
-      continue;
+
+      if (isRetryableError(type, status) && !requestRetryUsed) {
+        requestRetryUsed = true;
+        await sleep(AI_RETRY_DELAY_MS);
+        continue;
+      }
+      break;
     }
   }
 
-  const failure: CallAiFailure = {
+  // فشل نهائي → تهدئة قصيرة إن كان السبب نفاد الحصة/تجاوز الحد
+  const until = quotaFailure ? startCooldown() : null;
+  await recordOutcome({
+    success: false,
+    model: gemini.model,
+    errorType: lastErrorType,
+    isQuota: quotaFailure,
+    cooldownUntil: until,
+  });
+
+  return {
     ok: false,
     text: BUSY_MESSAGE,
     attempts,
-    hasConfiguredProvider: true,
-    errorType: attempts.at(-1)?.errorType ?? "unknown",
+    hasKey: true,
+    errorType: lastErrorType,
   };
-  return failure;
 }
 
-/** ملخص جاهز للوحة الأدمن: المفتاح موجود؟ النجاحات/الفشل/التهدئة */
-export type ProviderSummary = {
-  id: ProviderId;
+/* ---------------------- ملخص جاهز للوحة الأدمن ---------------------- */
+
+export type GeminiSummary = {
   label: string;
   model: string;
   baseUrl: string;
@@ -327,35 +380,24 @@ export type ProviderSummary = {
   cooldownSeconds: number;
 };
 
-export async function providerSummaries(): Promise<ProviderSummary[]> {
-  const statuses = await getProviderStatuses();
-  return getProviders().map((provider) => {
-    const status = statuses.find((row) => row.provider === provider.id) ?? emptyStatus(provider.id);
-    const dbCooldown = status.cooldownUntil ? new Date(status.cooldownUntil).getTime() : 0;
-    const memoryCooldown = cooldownMemory.get(provider.id) ?? 0;
-    const until = Math.max(dbCooldown, memoryCooldown);
-    return {
-      id: provider.id,
-      label: provider.label,
-      model: provider.model,
-      baseUrl: provider.baseUrl,
-      hasKey: provider.apiKey.length > 0,
-      successCount: status.successCount,
-      failureCount: status.failureCount,
-      quotaCount: status.quotaCount,
-      lastErrorType: status.lastErrorType,
-      lastErrorAt: status.lastErrorAt,
-      lastSuccessAt: status.lastSuccessAt,
-      lastModel: status.lastModel,
-      cooldownSeconds: Math.max(0, Math.ceil((until - Date.now()) / 1000)),
-    };
-  });
-}
+export async function geminiSummary(): Promise<GeminiSummary> {
+  const status = await getProviderStatus();
+  const dbCooldown = status.cooldownUntil ? new Date(status.cooldownUntil).getTime() : 0;
+  const until = Math.max(dbCooldown, cooldownUntil);
+  const gemini = getGemini();
 
-export function providerOrderLabel(): string {
-  return getConfig().providerOrder.join(" → ");
-}
-
-export function hasAnyProviderKey(): boolean {
-  return configuredProviders().length > 0;
+  return {
+    label: gemini.label,
+    model: gemini.model,
+    baseUrl: gemini.baseUrl,
+    hasKey: gemini.apiKey.length > 0,
+    successCount: status.successCount,
+    failureCount: status.failureCount,
+    quotaCount: status.quotaCount,
+    lastErrorType: status.lastErrorType,
+    lastErrorAt: status.lastErrorAt,
+    lastSuccessAt: status.lastSuccessAt,
+    lastModel: status.lastModel,
+    cooldownSeconds: Math.max(0, Math.ceil((until - Date.now()) / 1000)),
+  };
 }

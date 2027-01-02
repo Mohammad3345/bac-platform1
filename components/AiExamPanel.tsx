@@ -34,7 +34,7 @@ export default function AiExamPanel({
         questions?: QuizQuestion[];
         cached: boolean;
         mode: "ai" | "local" | "unavailable";
-        provider: "gemini" | "openrouter" | "local" | null;
+        provider: "gemini" | "local" | null;
         model: string;
         notice?: string | null;
       };
@@ -45,12 +45,10 @@ export default function AiExamPanel({
       setQuestions(data.questions);
       const providerLabel =
         data.mode === "unavailable"
-          ? "⏳ المزودون مشغولون"
+          ? "⏳ المساعد مشغول حاليًا"
           : data.provider === "gemini"
             ? "🤖 Google Gemini"
-            : data.provider === "openrouter"
-              ? "🛰️ OpenRouter"
-              : "🧑‍🏫 بنك أسئلة محلي";
+            : "🧑‍🏫 بنك أسئلة محلي";
       setMeta([providerLabel, data.cached ? "⚡ من الكاش" : "🆕 مولّد الآن"].join(" · "));
       if (data.notice) setNotice(data.notice);
     } catch {
@@ -88,7 +86,8 @@ export default function AiExamPanel({
       <h2 className="section-title">🧾 امتحان AI</h2>
       <p className="mt-1 text-sm leading-7 text-slate-600">
         يولّد امتحانًا من {count} أسئلة (اختيار من متعدد + مقالي) من دروس المادة والكتب المرتبطة بها، مع
-        شرح كل إجابة بعد التسليم. يبدأ بـ Gemini ثم ينتقل إلى OpenRouter تلقائيًا عند الفشل.
+        شرح كل إجابة بعد التسليم. يُولَّد الامتحان عبر Google Gemini، وإن تعذّر ذلك يُستخدم بنك الأسئلة
+        المحلي تلقائيًا.
       </p>
 
       <div className="mt-4 flex flex-wrap items-center gap-2">

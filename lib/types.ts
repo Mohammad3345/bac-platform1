@@ -130,7 +130,7 @@ export type AiCacheRow = {
   hitCount: number;
 };
 
-export type AiProviderId = "gemini" | "openrouter";
+export type AiProviderId = "gemini";
 export type AiProviderRef = AiProviderId | "local";
 
 export type AiFailureType =

@@ -13,11 +13,10 @@ type Summary = {
 };
 
 type AiMode = "ai" | "local" | "unavailable";
-type AiProvider = "gemini" | "openrouter" | "local" | null;
+type AiProvider = "gemini" | "local" | null;
 
 const PROVIDER_LABEL: Record<string, string> = {
   gemini: "🤖 Google Gemini",
-  openrouter: "🛰️ OpenRouter",
   local: "🧑‍🏫 معلم محلي احتياطي",
 };
 
@@ -29,7 +28,7 @@ function metaLabel(data: {
 }) {
   const parts = [
     data.mode === "unavailable"
-      ? "⏳ المزودون مشغولون"
+      ? "⏳ المساعد مشغول حاليًا"
       : PROVIDER_LABEL[data.provider ?? "local"] ?? "🤖 مساعد ذكي",
   ];
   if (data.cached) parts.push("⚡ من الكاش");
@@ -240,8 +239,8 @@ export default function LessonAssistant({
           </form>
           {error && <p className="mt-2 text-xs font-semibold text-rose-600">{error}</p>}
           <p className="mt-2 text-[11px] leading-5 text-slate-400">
-            المساعد لا يعطي الإجابة النهائية أبدًا؛ يشرح الخطوات ويسأل سؤالًا وسيطًا. الطلبات تمر على
-            Gemini أولًا ثم OpenRouter تلقائيًا عند الفشل، والردود تُخزَّن في الكاش ٣٠ يومًا.
+            المساعد لا يعطي الإجابة النهائية أبدًا؛ يشرح الخطوات ويسأل سؤالًا وسيطًا. الطلبات تُنفَّذ عبر
+            Google Gemini (مع إعادة محاولة واحدة عند الفشل)، والردود تُخزَّن في الكاش ٣٠ يومًا.
           </p>
         </div>
       ) : (
