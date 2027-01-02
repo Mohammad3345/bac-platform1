@@ -26,7 +26,7 @@ export default async function AdminProvidersPage() {
 
   const adminEmailConfigured = getConfig().adminEmail.length > 0;
   const recent = [...logs].sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1)).slice(0, 30);
-  const geminiRequests = logs.filter((log) => log.provider === "gemini").length;
+  const geminiRequests = logs.filter((log) => String(log.provider ?? "").startsWith("gemini")).length;
   const failures = logs.filter((log) => log.success === false).length;
 
   return (
@@ -140,7 +140,7 @@ export default async function AdminProvidersPage() {
                         {KIND_LABEL[log.kind] ?? log.kind}
                       </td>
                       <td className="px-3 py-2 text-xs text-slate-600">
-                        {log.provider === "gemini" ? "🤖 Gemini" : "🧑‍🏫 معلم محلي"}
+                        {String(log.provider ?? "").startsWith("gemini") ? "🤖 Gemini" : "🧑‍🏫 معلم محلي"}
                       </td>
                       <td className="px-3 py-2 text-xs">
                         {log.cached ? (

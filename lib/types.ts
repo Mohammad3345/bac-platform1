@@ -130,7 +130,7 @@ export type AiCacheRow = {
   hitCount: number;
 };
 
-export type AiProviderId = "gemini";
+export type AiProviderId = "gemini-native";
 export type AiProviderRef = AiProviderId | "local";
 
 export type AiFailureType =

@@ -136,7 +136,7 @@ async function resolveAi<T = string>(params: ResolveParams<T>): Promise<ResolveR
   if (hit) {
     await aiCache.update(hit.id, { hitCount: hit.hitCount + 1 });
     const provider: AiProviderRef =
-      hit.provider ?? (hit.model === "local-fallback" ? "local" : "gemini");
+      hit.provider ?? (hit.model === "local-fallback" ? "local" : "gemini-native");
     await logAi({ params, cached: true, provider, model: hit.model, success: true });
     const value = params.parse ? params.parse(hit.responseText) : (hit.responseText as unknown as T);
     return {
@@ -184,6 +184,8 @@ async function resolveAi<T = string>(params: ResolveParams<T>): Promise<ResolveR
     user: userContent,
     taskType: params.taskType,
     temperature: params.temperature,
+    // مهام JSON (التلخيص والامتحان) تطلب responseMimeType: application/json من Gemini Native API
+    json: Boolean(params.parse),
     parse: params.parse,
   });
 
@@ -192,7 +194,7 @@ async function resolveAi<T = string>(params: ResolveParams<T>): Promise<ResolveR
     await logAi({
       params,
       cached: false,
-      provider: result.hasKey ? "gemini" : null,
+      provider: result.hasKey ? "gemini-native" : null,
       model: "",
       success: false,
       errorType: result.errorType,

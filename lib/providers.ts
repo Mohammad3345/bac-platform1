@@ -1,10 +1,22 @@
-import OpenAI from "openai";
+/**
+ * طبقة الاتصال بـ Google Gemini **Native API** (بدون OpenAI SDK وبدون /v1beta/openai).
+ *
+ * POST {GEMINI_API_BASE}/models/{model}:generateContent?key={GEMINI_API_KEY}
+ * الجسم: { systemInstruction, contents, generationConfig }
+ * استخراج النص: data.candidates[0].content.parts[0].text
+ *
+ * - مهلة ٢٥ ثانية عبر AbortController.
+ * - عند 429 / 500 / 503 / timeout (وأيضًا 502/504/network): إعادة محاولة واحدة بعد ثانيتين،
+ *   ثم رسالة عربية آمنة «المساعد مشغول حاليًا، جرّب بعد قليل» بدون أي تفاصيل تقنية.
+ * - عند رد JSON غير صالح: إعادة محاولة واحدة بدرجة حرارة أقل (0.2).
+ */
 import {
   AI_LOW_TEMPERATURE,
   AI_REQUEST_TIMEOUT_MS,
   AI_RETRY_DELAY_MS,
   AI_PROVIDER,
   BUSY_MESSAGE,
+  GEMINI_API_BASE,
   PROVIDER_COOLDOWN_MS,
   getGemini,
   hasAiKey,
@@ -43,17 +55,28 @@ export function clearCooldown(): void {
 
 /* --------------------------- تصنيف الأخطاء --------------------------- */
 
+type TaggedError = Error & { status?: number; code?: string };
+
+function httpError(status: number, bodyText: string): TaggedError {
+  const error = new Error(`gemini http ${status}`) as TaggedError;
+  error.status = status;
+  error.message = `gemini http ${status}: ${bodyText.slice(0, 300)}`;
+  return error;
+}
+
 export function classifyError(error: unknown): { type: AiFailureType; status?: number; isQuota: boolean } {
-  const err = error as { status?: number; code?: string; name?: string; message?: string };
+  const err = error as { status?: number; name?: string; message?: string };
   const status = typeof err?.status === "number" ? err.status : undefined;
   const name = String(err?.name ?? "");
-  const code = String(err?.code ?? "").toLowerCase();
   const message = String(err?.message ?? "").toLowerCase();
 
-  if (name.includes("Timeout") || code.includes("timeout") || message.includes("timed out")) {
+  if (name.includes("Timeout") || name === "AbortError" || message.includes("timed out")) {
     return { type: "timeout", status, isQuota: false };
   }
-  if (name.includes("Connection") || code.includes("econn") || message.includes("network")) {
+  if (name.includes("EmptyResponse") || message.includes("blocked")) {
+    return { type: "invalid_response", status, isQuota: false };
+  }
+  if (name.includes("Connection") || message.includes("network") || message.includes("fetch failed")) {
     return { type: "network_error", status, isQuota: false };
   }
   if (status === 429) return { type: "rate_limit", status, isQuota: true };
@@ -63,11 +86,11 @@ export function classifyError(error: unknown): { type: AiFailureType; status?: n
   return { type: "unknown", status, isQuota: false };
 }
 
-/** الأخطاء التي تستحق إعادة محاولة واحدة بعد ثانيتين */
+/** الأخطاء التي تستحق إعادة محاولة واحدة بعد ثانيتين: 429 / 500 / 503 / مهلة / شبكة */
 export function isRetryableError(type: AiFailureType, status?: number): boolean {
   if (type === "timeout" || type === "network_error") return true;
-  if (status === 429 || status === 402 || status === 401 || status === 500 || status === 503) return true;
-  return type === "server_error" || type === "rate_limit" || type === "quota";
+  if (status === 429 || status === 500 || status === 502 || status === 503 || status === 504) return true;
+  return type === "server_error" || type === "rate_limit";
 }
 
 function sleep(ms: number): Promise<void> {
@@ -156,13 +179,15 @@ export type AttemptRecord = {
   temperature?: number;
 };
 
-type AiProviderIdLocal = "gemini";
+type AiProviderIdLocal = typeof AI_PROVIDER;
 
 export type CallAiParams<T> = {
   system: string;
   user: string;
   temperature?: number;
   taskType: AiTaskType;
+  /** مهمة JSON → نطلب responseMimeType: application/json ونعيد المحاولة عند رد غير صالح */
+  json?: boolean;
   /** مُحلّل اختياري لمهام JSON — إن أعاد null نعيد المحاولة بدرجة حرارة أقل */
   parse?: (text: string) => T | null;
 };
@@ -171,7 +196,7 @@ export type CallAiSuccess<T> = {
   ok: true;
   text: string;
   value: T;
-  provider: "gemini";
+  provider: typeof AI_PROVIDER;
   model: string;
   attempts: AttemptRecord[];
 };
@@ -185,54 +210,90 @@ export type CallAiFailure = {
   errorType: AiFailureType;
 };
 
-let clientCache: { key: string; client: OpenAI } | null = null;
-
-function getClient(gemini: GeminiSettings): OpenAI {
-  const key = `${gemini.baseUrl}:${gemini.model}:${gemini.apiKey.slice(0, 6)}`;
-  if (clientCache?.key === key) return clientCache.client;
-  const client = new OpenAI({
-    apiKey: gemini.apiKey,
-    baseURL: gemini.baseUrl,
-    timeout: AI_REQUEST_TIMEOUT_MS,
-    maxRetries: 0,
-  });
-  clientCache = { key, client };
-  return client;
+/** استخراج النص من رد Gemini Native API */
+function extractText(data: unknown): string {
+  const candidate = (data as { candidates?: { content?: { parts?: { text?: string }[] } }[] })
+    ?.candidates?.[0];
+  const parts = candidate?.content?.parts ?? [];
+  return parts
+    .map((part) => part?.text ?? "")
+    .join("")
+    .trim();
 }
 
-async function requestCompletion(
+type GenerateOptions = { json?: boolean };
+
+/** طلب واحد إلى Gemini Native API مع مهلة ٢٥ ثانية */
+async function requestGenerateContent(
   gemini: GeminiSettings,
   params: CallAiParams<unknown>,
   temperature: number,
+  options: GenerateOptions,
 ): Promise<string> {
-  const client = getClient(gemini);
-  const response = await client.chat.completions.create(
-    {
-      model: gemini.model,
-      messages: [
-        { role: "system", content: params.system },
-        { role: "user", content: params.user },
-      ],
-      temperature,
-      max_tokens: 1600,
-    },
-    { timeout: AI_REQUEST_TIMEOUT_MS, maxRetries: 0 },
-  );
-  return response.choices?.[0]?.message?.content?.trim() ?? "";
+  const url = `${GEMINI_API_BASE}/models/${encodeURIComponent(gemini.model)}:generateContent?key=${encodeURIComponent(gemini.apiKey)}`;
+
+  const generationConfig: Record<string, unknown> = {
+    temperature,
+    maxOutputTokens: 4096,
+  };
+  if (options.json) generationConfig.responseMimeType = "application/json";
+
+  const body = JSON.stringify({
+    systemInstruction: { parts: [{ text: params.system }] },
+    contents: [{ role: "user", parts: [{ text: params.user }] }],
+    generationConfig,
+  });
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), AI_REQUEST_TIMEOUT_MS);
+
+  try {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body,
+      signal: controller.signal,
+      cache: "no-store",
+    });
+
+    const raw = await response.text();
+    if (!response.ok) throw httpError(response.status, raw);
+
+    let data: unknown;
+    try {
+      data = JSON.parse(raw);
+    } catch {
+      throw Object.assign(new Error("invalid json envelope"), { name: "EmptyResponse" });
+    }
+
+    const text = extractText(data);
+    if (!text) {
+      throw Object.assign(new Error("empty or blocked response"), { name: "EmptyResponse" });
+    }
+    return text;
+  } catch (error) {
+    if (controller.signal.aborted) {
+      throw Object.assign(new Error("request timed out"), { name: "TimeoutError" });
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /**
- * الدالة الموحّدة لاستدعاء Google Gemini.
- * - مهلة 25 ثانية لكل طلب.
- * - عند 429/402/401/500/503/timeout/network: إعادة محاولة واحدة بعد ثانيتين.
+ * الدالة الموحّدة لاستدعاء Google Gemini Native API.
+ * - مهلة ٢٥ ثانية لكل طلب (AbortController).
+ * - عند 429/500/503/timeout/network: إعادة محاولة واحدة بعد ثانيتين.
  * - عند رد غير صالح لمهام JSON: إعادة محاولة واحدة بدرجة حرارة 0.2.
- * - عند فشل كل المحاولات: رسالة عربية آمنة «المساعد مشغول حاليًا، جرّب بعد قليل».
+ * - عند فشل كل المحاولات: «المساعد مشغول حاليًا، جرّب بعد قليل».
  */
 export async function callAI<T = string>(
   params: CallAiParams<T>,
 ): Promise<CallAiSuccess<T> | CallAiFailure> {
   const attempts: AttemptRecord[] = [];
   const gemini = getGemini();
+  const wantsJson = Boolean(params.json || params.parse);
 
   if (!hasAiKey() || gemini.apiKey.length === 0) {
     return {
@@ -256,7 +317,7 @@ export async function callAI<T = string>(
     };
   }
 
-  const baseTemperature = params.temperature ?? 0.4;
+  const baseTemperature = params.temperature ?? 0.5;
   let temperature = baseTemperature;
   let requestRetryUsed = false;
   let lowTempRetryUsed = false;
@@ -267,11 +328,7 @@ export async function callAI<T = string>(
 
   for (let attemptIndex = 0; attemptIndex < maxAttempts; attemptIndex += 1) {
     try {
-      const text = await requestCompletion(gemini, params, temperature);
-
-      if (!text) {
-        throw Object.assign(new Error("empty response"), { name: "EmptyResponse" });
-      }
+      const text = await requestGenerateContent(gemini, params, temperature, { json: wantsJson });
 
       if (params.parse) {
         const parsed = params.parse(text);
@@ -368,7 +425,7 @@ export async function callAI<T = string>(
 export type GeminiSummary = {
   label: string;
   model: string;
-  baseUrl: string;
+  endpoint: string;
   hasKey: boolean;
   successCount: number;
   failureCount: number;
@@ -389,7 +446,7 @@ export async function geminiSummary(): Promise<GeminiSummary> {
   return {
     label: gemini.label,
     model: gemini.model,
-    baseUrl: gemini.baseUrl,
+    endpoint: gemini.endpoint,
     hasKey: gemini.apiKey.length > 0,
     successCount: status.successCount,
     failureCount: status.failureCount,

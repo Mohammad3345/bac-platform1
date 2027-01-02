@@ -70,13 +70,14 @@ npm run build && npm start
 | `JWT_SECRET` | موصى به | سر توقيع توكن الجلسة (يمكن أن يساوي `AUTH_SECRET`) | `<سلسلة عشوائية طويلة>` |
 | `DATABASE_URL` | اختياري | رابط Postgres للتخزين الدائم | `<connection string>` |
 
-### مزوّد الذكاء الاصطناعي (Google Gemini — المزوّد الوحيد)
+### مزوّد الذكاء الاصطناعي (Google Gemini Native API — المزوّد الوحيد)
 
 | المتغير | إلزامي؟ | القيمة الافتراضية | الوصف |
 | --- | --- | --- | --- |
-| `GEMINI_API_KEY` | لتفعيل المساعد الذكي | — | مفتاح Google Gemini (بدونه يعمل المعلم المحلي الاحتياطي) |
-| `GEMINI_MODEL` | اختياري | `gemini-1.5-flash` | اسم الموديل |
-| `GEMINI_BASE_URL` | اختياري | `https://generativelanguage.googleapis.com/v1beta/openai/` | قاعدة Gemini المتوافقة مع OpenAI |
+| `GEMINI_API_KEY` | لتفعيل المساعد الذكي | — | مفتاح Google Gemini (المفاتيح الجديدة تبدأ بـ `AQ.`) — بدونه يعمل المعلم المحلي الاحتياطي |
+| `GEMINI_MODEL` | اختياري | `gemini-2.5-flash` | اسم الموديل (`gemini-2.5-flash` أو `gemini-2.0-flash`) |
+
+> **لا يوجد `GEMINI_BASE_URL`**: الـ endpoint ثابت في الكود (`https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent`) ولا علاقة له بمسار `/v1beta/openai` أو OpenAI SDK.
 
 ### توافق خلفي (اختياري)
 
@@ -84,7 +85,6 @@ npm run build && npm start
 | --- | --- |
 | `AI_API_KEY` | `GEMINI_API_KEY` — إن لم يوجد الأخير |
 | `AI_MODEL` | `GEMINI_MODEL` |
-| `AI_BASE_URL` | `GEMINI_BASE_URL` |
 
 مثال كامل (لا ترفع هذا الملف أبدًا إلى Git):
 
@@ -93,9 +93,8 @@ ADMIN_EMAIL=<بريد الأدمن>
 AUTH_SECRET=<سلسلة عشوائية طويلة>
 JWT_SECRET=<سلسلة عشوائية طويلة>
 
-GEMINI_API_KEY=<مفتاح Gemini>
-GEMINI_MODEL=gemini-1.5-flash
-GEMINI_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai/
+GEMINI_API_KEY=<مفتاح Gemini يبدأ بـ AQ.>
+GEMINI_MODEL=gemini-2.5-flash
 
 DATABASE_URL=
 ```
@@ -111,19 +110,26 @@ DATABASE_URL=
 
 ## مزوّد الذكاء الاصطناعي
 
-**المزوّد الوحيد: Google Gemini** عبر **OpenAI SDK** بقاعدة `GEMINI_BASE_URL`.
+**المزوّد الوحيد: Google Gemini Native API** — بدون OpenAI SDK وبدون أي endpoint متوافق مع OpenAI، عبر `fetch` مباشرة:
 
-### دالة الاستدعاء
-
-```ts
-callAI({ system, user, temperature, taskType, parse? })
+```
+POST https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent?key={GEMINI_API_KEY}
+Content-Type: application/json
 ```
 
-- `baseURL = GEMINI_BASE_URL` · `apiKey = GEMINI_API_KEY` · `model = GEMINI_MODEL`.
-- **مهلة ٢٥ ثانية** لكل طلب وبدون إعادة محاولة تلقائية من الـ SDK (`maxRetries: 0`).
-- **عند خطأ `429` / `402` / `401` / `500` / `503` / `timeout` / `network_error`**: إعادة محاولة **مرة واحدة بعد ثانيتين**، ثم إرجاع رسالة عربية واضحة للطالب:
+```json
+{
+  "systemInstruction": { "parts": [{ "text": "<system prompt>" }] },
+  "contents": [{ "role": "user", "parts": [{ "text": "<user message>" }] }],
+  "generationConfig": { "temperature": 0.5, "maxOutputTokens": 4096 }
+}
+```
+
+- النص يُستخرج من `data.candidates[0].content.parts[0].text`.
+- **مهلة ٢٥ ثانية** لكل طلب عبر `AbortController`.
+- **عند `429` / `500` / `503` (وأيضًا 502/504/timeout/network)**: إعادة محاولة **مرة واحدة بعد ثانيتين**، ثم رسالة عربية واضحة للطالب:
   «**المساعد مشغول حاليًا، جرّب بعد قليل**» — بدون أي تفاصيل تقنية أو مفاتيح.
-- **عند النجاح**: يُعاد دائمًا `{ text, provider: 'gemini', model }`.
+- **عند النجاح**: يُعاد دائمًا `{ text, provider: 'gemini-native', model }`.
 - **التهدئة**: بعد فشل نهائي بسبب نفاد الحصة/تجاوز الحد يُوضع المزوّد في تهدئة **٦٠ ثانية** (في الذاكرة + جدول `ai_provider_status`) فلا يُستدعى مع كل طلب، ثم يعود تلقائيًا.
 - **بدون مفتاح**: يعمل **المعلم المحلي الاحتياطي** بنفس قواعد التدريس حتى لا تتعطل المعاينة.
 
@@ -191,7 +197,7 @@ callAI({ system, user, temperature, taskType, parse? })
 - الجدول `ai_cache` بحقول: `id, cache_key, prompt_hash, response_text, model, provider, created_at, expires_at, hit_count` (+ `subject_id`, `lesson_id` لفهرسة الإبطال).
 - `cache_key = sha256(system_prompt + user_message + lesson_id + taskType)` و`prompt_hash = sha256(system_prompt + user_message)`.
 - **قبل أي استدعاء**: يُفحص الكاش؛ إن وُجدت استجابة سارية تُعاد فورًا **بدون استدعاء Gemini** مع زيادة `hit_count`.
-- **بعد كل استدعاء ناجح**: تُخزَّن الاستجابة بصلاحية **٣٠ يومًا** مع `provider = 'gemini'` و`model`.
+- **بعد كل استدعاء ناجح**: تُخزَّن الاستجابة بصلاحية **٣٠ يومًا** مع `provider = 'gemini-native'` و`model`.
 - **لا يُخزَّن الفشل** (رسالة «المساعد مشغول») في الكاش إطلاقًا.
 - **إبطال الكاش**: عند تعديل محتوى درس أو إضافة/حذف كتاب في مادة → يُحذف كاش المادة بالكامل (وعند تعديل الدرس يُحذف كاش الدرس أيضًا).
 - **المؤشرات**: إجمالي الاستدعاءات، الإصابات من الكاش، نسبة الإصابة، عدد مدخلات الكاش، والضغطات — في `/admin` و`/admin/ai`.
@@ -311,7 +317,7 @@ callAI({ system, user, temperature, taskType, parse? })
 ## النشر على Vercel
 
 1. اربط المستودع `Mohammad3345/bac-platform1` بـ Vercel (Framework: **Next.js**، Root Directory: جذر المستودع).
-2. أضف متغيرات البيئة: `ADMIN_EMAIL`, `AUTH_SECRET`, `JWT_SECRET`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_BASE_URL` (و`DATABASE_URL` موصى به).
+2. أضف متغيرات البيئة: `ADMIN_EMAIL`, `AUTH_SECRET`, `JWT_SECRET`, `GEMINI_API_KEY`, `GEMINI_MODEL` (و`DATABASE_URL` موصى به). لا حاجة لأي `GEMINI_BASE_URL`.
 3. Deploy — لا حاجة لأي إعداد build مخصص (`package.json` في جذر المستودع).
 4. بعد النشر راقب حالة Gemini من `/admin/ai`.
 
@@ -337,7 +343,7 @@ app/
 components/                  # Header, QuizRunner, LessonAssistant, AiExamPanel, admin/GeminiStatus, ...
 lib/
   config.ts                  # قراءة process.env + إعدادات Gemini
-  providers.ts               # callAI الموحّدة + إعادة المحاولة + التهدئة + عدّادات المزوّد
+  providers.ts               # callAI عبر Gemini Native API (fetch + AbortController) + إعادة المحاولة + التهدئة
   ai.ts                      # System Prompt + الكاش + التلخيص + امتحان AI + المعلم المحلي
   crypto.ts auth.ts edge-auth.ts db.ts roles.ts store.ts learning.ts extract.ts
   seed/                      # المواد + الدروس + الأسئلة (١٢ مادة، ٢٥ درسًا، ٥٣ سؤالًا)
