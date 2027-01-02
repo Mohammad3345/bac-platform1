@@ -13,10 +13,10 @@ type Summary = {
 };
 
 type AiMode = "ai" | "local" | "unavailable";
-type AiProvider = "gemini" | "local" | null;
+type AiProvider = "gemini-native" | "local" | null;
 
 const PROVIDER_LABEL: Record<string, string> = {
-  gemini: "🤖 Google Gemini",
+  "gemini-native": "🤖 Google Gemini",
   local: "🧑‍🏫 معلم محلي احتياطي",
 };
 

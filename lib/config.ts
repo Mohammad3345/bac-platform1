@@ -2,18 +2,22 @@
  * مركزيّة قراءة متغيرات البيئة — كل القيم تُقرأ عبر process.env فقط
  * مع قيم افتراضية آمنة حتى تعمل المعاينة بدون أي مفاتيح.
  *
- * مزوّد الذكاء الاصطناعي الوحيد: Google Gemini (عبر OpenAI SDK).
+ * مزوّد الذكاء الاصطناعي الوحيد: Google Gemini عبر **Native API**
+ * (generativelanguage.googleapis.com/v1beta/models/{model}:generateContent) باستخدام fetch مباشرة.
  */
-export const AI_PROVIDER = "gemini" as const;
+export const AI_PROVIDER = "gemini-native" as const;
 export type AiProviderId = typeof AI_PROVIDER;
+
+/** قاعدة Gemini Native API (بدون /openai ولا أي توافق OpenAI) */
+export const GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta";
 
 export type GeminiSettings = {
   provider: AiProviderId;
   label: string;
   apiKey: string;
   model: string;
-  /** بدون شرطة مائلة في النهاية (الـ SDK يضيف /chat/completions) */
-  baseUrl: string;
+  /** مسار الـ endpoint الفعلي (للعرض في لوحة الأدمن) */
+  endpoint: string;
 };
 
 export type AppConfig = {
@@ -35,14 +39,6 @@ export function firstNonEmpty(...values: (string | undefined)[]): string {
   return "";
 }
 
-export function stripTrailingSlash(url: string): string {
-  return url.replace(/\/+$/, "");
-}
-
-export function ensureTrailingSlash(url: string): string {
-  return url.endsWith("/") ? url : `${url}/`;
-}
-
 export function getConfig(): AppConfig {
   const authSecret = (process.env.AUTH_SECRET || "").trim();
   const jwtSecret = (process.env.JWT_SECRET || "").trim();
@@ -58,23 +54,18 @@ export function getConfig(): AppConfig {
 }
 
 /**
- * إعدادات Google Gemini.
+ * إعدادات Google Gemini Native API.
  * - المتغيرات الفارغة تُتجاهل.
- * - توافق خلفي: GEMINI_API_KEY ← AI_API_KEY ، GEMINI_MODEL ← AI_MODEL ، GEMINI_BASE_URL ← AI_BASE_URL.
+ * - توافق خلفي: GEMINI_API_KEY ← AI_API_KEY ، GEMINI_MODEL ← AI_MODEL (لا يوجد base URL).
  */
 export function getGemini(): GeminiSettings {
+  const model = firstNonEmpty(process.env.GEMINI_MODEL, process.env.AI_MODEL, "gemini-2.5-flash");
   return {
     provider: AI_PROVIDER,
-    label: "Google Gemini",
+    label: "Google Gemini (Native API)",
     apiKey: firstNonEmpty(process.env.GEMINI_API_KEY, process.env.AI_API_KEY),
-    model: firstNonEmpty(process.env.GEMINI_MODEL, process.env.AI_MODEL, "gemini-1.5-flash"),
-    baseUrl: stripTrailingSlash(
-      firstNonEmpty(
-        process.env.GEMINI_BASE_URL,
-        process.env.AI_BASE_URL,
-        "https://generativelanguage.googleapis.com/v1beta/openai/",
-      ),
-    ),
+    model,
+    endpoint: `${GEMINI_API_BASE}/models/${model}:generateContent`,
   };
 }
 

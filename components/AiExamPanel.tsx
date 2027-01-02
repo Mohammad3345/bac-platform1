@@ -34,7 +34,7 @@ export default function AiExamPanel({
         questions?: QuizQuestion[];
         cached: boolean;
         mode: "ai" | "local" | "unavailable";
-        provider: "gemini" | "local" | null;
+        provider: "gemini-native" | "local" | null;
         model: string;
         notice?: string | null;
       };
@@ -46,7 +46,7 @@ export default function AiExamPanel({
       const providerLabel =
         data.mode === "unavailable"
           ? "⏳ المساعد مشغول حاليًا"
-          : data.provider === "gemini"
+          : data.provider === "gemini-native"
             ? "🤖 Google Gemini"
             : "🧑‍🏫 بنك أسئلة محلي";
       setMeta([providerLabel, data.cached ? "⚡ من الكاش" : "🆕 مولّد الآن"].join(" · "));

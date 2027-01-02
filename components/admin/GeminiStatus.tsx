@@ -45,7 +45,8 @@ export default function GeminiStatusCard({
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2 text-[11px]">
-        <span className="chip bg-brand-50 text-brand-700">المزوّد: Google Gemini (وحيد)</span>
+        <span className="chip bg-brand-50 text-brand-700">المزوّد: Google Gemini · Native API (وحيد)</span>
+        <span className="chip bg-slate-100 text-slate-600">endpoint: models/:generateContent</span>
         <span className="chip bg-slate-100 text-slate-600">مهلة الطلب ٢٥ ثانية</span>
         <span className="chip bg-slate-100 text-slate-600">إعادة محاولة واحدة عند الفشل</span>
         {note && <span className="chip bg-amber-50 text-amber-700">{note}</span>}
@@ -105,8 +106,8 @@ export default function GeminiStatusCard({
             {timeLabel(summary.lastSuccessAt)}
             {summary.lastModel ? ` · ${summary.lastModel}` : ""}
           </p>
-          <p className="truncate" dir="ltr" title={summary.baseUrl}>
-            {summary.baseUrl}
+          <p className="truncate" dir="ltr" title={summary.endpoint}>
+            {summary.endpoint}
           </p>
         </div>
       </div>
