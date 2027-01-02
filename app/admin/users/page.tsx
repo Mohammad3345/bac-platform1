@@ -3,7 +3,6 @@ import { attempts, mistakes, platformStats, users } from "@/lib/db";
 import { TRACK_LABELS } from "@/lib/tracks";
 import { formatDate } from "@/lib/utils";
 
-export const metadata = { title: "المستخدمون | لوحة الأدمن" };
 export const dynamic = "force-dynamic";
 
 export default async function AdminUsersPage() {

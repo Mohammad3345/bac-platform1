@@ -1,7 +1,7 @@
 import Link from "next/link";
 import Logo from "./Logo";
 import LogoutButton from "./LogoutButton";
-import { getCurrentUser } from "@/lib/auth";
+import { getCurrentUser, isAdminUser } from "@/lib/auth";
 import { TRACK_LABELS } from "@/lib/tracks";
 
 const NAV = [
@@ -12,6 +12,8 @@ const NAV = [
 
 export default async function SiteHeader() {
   const user = await getCurrentUser();
+  // يظهر زر لوحة الأدمن للأدمن فقط، ومخفي تمامًا عن أي طالب
+  const admin = isAdminUser(user);
 
   return (
     <header className="sticky top-0 z-40 border-b border-slate-200/70 bg-white/85 backdrop-blur-md">
@@ -28,12 +30,12 @@ export default async function SiteHeader() {
                 {item.label}
               </Link>
             ))}
-            {user?.role === "admin" && (
+            {admin && (
               <Link
                 href="/admin"
                 className="rounded-lg bg-amber-50 px-3 py-2 text-sm font-bold text-amber-700 transition hover:bg-amber-100"
               >
-                لوحة الأدمن
+                🔐 لوحة الأدمن
               </Link>
             )}
           </nav>
@@ -51,10 +53,18 @@ export default async function SiteHeader() {
                     {user.name}
                   </span>
                   <span className="block text-[11px] text-slate-500">
-                    {user.role === "admin" ? "أدمن" : TRACK_LABELS[user.track] ?? "طالب"}
+                    {admin ? "أدمن" : TRACK_LABELS[user.track] ?? "طالب"}
                   </span>
                 </span>
               </Link>
+              {admin && (
+                <Link
+                  href="/admin"
+                  className="hidden rounded-lg bg-amber-50 px-2.5 py-1.5 text-[11px] font-bold text-amber-700 transition hover:bg-amber-100 md:inline-block"
+                >
+                  لوحة الأدمن ↗
+                </Link>
+              )}
               <LogoutButton className="btn-ghost !px-3 !py-2 text-xs" />
             </>
           ) : (
@@ -82,12 +92,12 @@ export default async function SiteHeader() {
                 {item.label}
               </Link>
             ))}
-            {user.role === "admin" && (
+            {admin && (
               <Link
                 href="/admin"
                 className="whitespace-nowrap rounded-lg bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-700"
               >
-                لوحة الأدمن
+                🔐 لوحة الأدمن
               </Link>
             )}
           </div>

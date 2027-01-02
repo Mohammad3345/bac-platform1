@@ -5,7 +5,6 @@ import { platformStats, users, aiCache, aiLogs, attempts } from "@/lib/db";
 import { geminiSummary } from "@/lib/providers";
 import { formatDateTime } from "@/lib/utils";
 
-export const metadata = { title: "لوحة الأدمن | منصة البكالوريا" };
 export const dynamic = "force-dynamic";
 
 export default async function AdminOverviewPage() {

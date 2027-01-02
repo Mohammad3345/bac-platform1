@@ -2,13 +2,13 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import RegisterForm from "./RegisterForm";
 import Logo from "@/components/Logo";
-import { getCurrentUser } from "@/lib/auth";
+import { getCurrentUser, isAdminUser } from "@/lib/auth";
 
 export const metadata = { title: "إنشاء حساب | منصة البكالوريا" };
 
 export default async function RegisterPage() {
   const user = await getCurrentUser();
-  if (user) redirect(user.role === "admin" ? "/admin" : "/dashboard");
+  if (user) redirect(isAdminUser(user) ? "/admin" : "/dashboard");
 
   return (
     <main className="mx-auto flex min-h-screen max-w-6xl flex-col px-4 py-6 sm:px-6">

@@ -1,5 +1,5 @@
 import { cookies } from "next/headers";
-import { redirect } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { cache } from "react";
 import { getConfig } from "./config";
 import { hashPassword, signToken, uid, verifyPassword, verifyToken } from "./crypto";
@@ -64,9 +64,24 @@ export async function requireUser(): Promise<User> {
   return user;
 }
 
+/**
+ * هل هذا المستخدم أدمن؟
+ * أدمن إذا كان role = 'admin' أو كان بريده مطابقًا لـ ADMIN_EMAIL (من متغير البيئة فقط).
+ */
+export function isAdminUser(user: User | null | undefined): boolean {
+  if (!user) return false;
+  if (user.role === "admin") return true;
+  const adminEmail = getConfig().adminEmail;
+  return adminEmail.length > 0 && user.email.trim().toLowerCase() === adminEmail;
+}
+
+/**
+ * حماية مسار /admin وكل Server Actions الخاصة به على السيرفر:
+ * غير المسجّل أو غير الأدمن يحصل على 404 (بدون كشف وجود اللوحة أو رسالة «غير مصرح»).
+ */
 export async function requireAdmin(): Promise<User> {
-  const user = await requireUser();
-  if (user.role !== "admin") redirect("/dashboard");
+  const user = await getCurrentUser();
+  if (!user || !isAdminUser(user)) notFound();
   return user;
 }
 

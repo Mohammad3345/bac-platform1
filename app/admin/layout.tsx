@@ -21,6 +21,8 @@ export default async function AdminLayout({ children }: { children: React.ReactN
 
   return (
     <div className="min-h-screen">
+      {/* عنوان التبويب يُرسم فقط بعد نجاح حماية الأدمن — فلا يتسرّب في رد 404 */}
+      <title>لوحة الأدمن | منصة البكالوريا</title>
       <header className="sticky top-0 z-40 border-b border-slate-200/70 bg-white/90 backdrop-blur-md">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <div className="flex items-center gap-3">
@@ -29,8 +31,8 @@ export default async function AdminLayout({ children }: { children: React.ReactN
           </div>
           <div className="flex items-center gap-2">
             <span className="hidden text-xs text-slate-500 sm:block">{admin.email}</span>
-            <Link href="/dashboard" className="btn-ghost !px-3 !py-2 text-xs">
-              واجهة الطالب
+            <Link href="/?view=student" className="btn-ghost !px-3 !py-2 text-xs">
+              ← العودة إلى واجهة الطالب
             </Link>
             <LogoutButton className="btn-ghost !px-3 !py-2 text-xs" />
           </div>

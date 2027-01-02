@@ -10,7 +10,7 @@ export default function NotFound() {
         الصفحة التي تبحث عنها غير موجودة
       </h1>
       <p className="mt-2 max-w-md text-sm leading-7 text-slate-500">
-        قد يكون الرابط قديمًا أو أن المادة/الدرس تم حذفه من لوحة الأدمن.
+        قد يكون الرابط قديمًا أو أن المحتوى المطلوب لم يعد متاحًا.
       </p>
       <div className="mt-6 flex flex-wrap justify-center gap-2">
         <Link href="/dashboard" className="btn-primary">

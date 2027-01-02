@@ -4,7 +4,6 @@ import { aiCache, aiLogs, platformStats } from "@/lib/db";
 import { geminiSummary } from "@/lib/providers";
 import { formatDateTime } from "@/lib/utils";
 
-export const metadata = { title: "حالة مزود الذكاء الاصطناعي | لوحة الأدمن" };
 export const dynamic = "force-dynamic";
 
 const KIND_LABEL: Record<string, string> = {

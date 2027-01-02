@@ -1,6 +1,7 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import SiteHeader from "@/components/SiteHeader";
-import { DEMO_CREDENTIALS, getCurrentUser } from "@/lib/auth";
+import { DEMO_CREDENTIALS, getCurrentUser, isAdminUser } from "@/lib/auth";
 import { platformStats } from "@/lib/db";
 import { TRACKS } from "@/lib/tracks";
 
@@ -27,8 +28,16 @@ const FEATURES = [
   },
 ];
 
-export default async function LandingPage() {
-  const [stats, user] = await Promise.all([platformStats(), getCurrentUser()]);
+export default async function LandingPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ view?: string }>;
+}) {
+  const [stats, user, query] = await Promise.all([platformStats(), getCurrentUser(), searchParams]);
+  const admin = isAdminUser(user);
+
+  // الأدمن المسجّل يُوجَّه تلقائيًا إلى لوحته، إلا لو طلب واجهة الطالب صراحةً (?view=student)
+  if (admin && query.view !== "student") redirect("/admin");
 
   return (
     <>
@@ -52,8 +61,8 @@ export default async function LandingPage() {
                 دروس، تدريب، ودفتر أخطاء يذاكر معك.
               </h1>
               <p className="mt-4 max-w-xl text-base leading-8 text-slate-600">
-                ١٢ مادة، دروس مفصّلة، اختبارات سريعة بتصحيح وشرح فوري، مساعد ذكي يعلّمك طريقة
-                التفكير بدل تسليم الحل، ولوحة أدمن لإدارة المحتوى والكتب.
+                ١٢ مادة، دروس مفصّلة، اختبارات سريعة بتصحيح وشرح فوري، ومساعد ذكي يعلّمك طريقة
+                التفكير بدل تسليم الحل — كل ما تحتاجه للمذاكرة في مكان واحد.
               </p>
 
               <div className="mt-7 flex flex-wrap items-center gap-3">
@@ -79,10 +88,15 @@ export default async function LandingPage() {
               <div className="mt-6 rounded-xl border border-dashed border-slate-300 bg-white/70 p-3 text-xs leading-6 text-slate-600">
                 <span className="font-bold text-slate-800">حساب تجريبي:</span>{" "}
                 {DEMO_CREDENTIALS.studentEmail} / {DEMO_CREDENTIALS.studentPassword}
-                <span className="mx-1 text-slate-300">|</span>
-                <span className="font-bold text-slate-800">أدمن:</span> يُنشأ تلقائيًا من متغيّر
-                {" "}
-                <code className="rounded bg-slate-100 px-1">ADMIN_EMAIL</code>
+                {admin && (
+                  <>
+                    <span className="mx-1 text-slate-300">|</span>
+                    <span className="font-bold text-slate-800">أنت أدمن:</span> لوحة الإدارة على{" "}
+                    <Link href="/admin" className="font-bold text-amber-700 hover:underline">
+                      /admin
+                    </Link>
+                  </>
+                )}
               </div>
             </div>
 
@@ -98,7 +112,7 @@ export default async function LandingPage() {
                     { label: "مادة دراسية", value: stats.subjects, emoji: "📘" },
                     { label: "درسًا تفاعليًا", value: stats.lessons, emoji: "🧩" },
                     { label: "سؤال MCQ", value: stats.questions, emoji: "❓" },
-                    { label: "كتاب مرفوع", value: stats.books, emoji: "📎" },
+                    { label: "مسار دراسي", value: TRACKS.length, emoji: "🧭" },
                   ].map((item) => (
                     <div key={item.label} className="rounded-xl bg-slate-50 p-3 text-center">
                       <p className="text-xl">{item.emoji}</p>
