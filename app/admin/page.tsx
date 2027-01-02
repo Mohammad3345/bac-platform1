@@ -1,24 +1,22 @@
 import Link from "next/link";
 import StatCard from "@/components/StatCard";
-import ProviderStatusCards from "@/components/admin/ProviderStatus";
-import { getConfig } from "@/lib/config";
+import GeminiStatusCard from "@/components/admin/GeminiStatus";
 import { platformStats, users, aiCache, aiLogs, attempts } from "@/lib/db";
-import { providerSummaries } from "@/lib/providers";
+import { geminiSummary } from "@/lib/providers";
 import { formatDateTime } from "@/lib/utils";
 
 export const metadata = { title: "لوحة الأدمن | منصة البكالوريا" };
 export const dynamic = "force-dynamic";
 
 export default async function AdminOverviewPage() {
-  const [stats, allUsers, cacheRows, logs, allAttempts, providers] = await Promise.all([
+  const [stats, allUsers, cacheRows, logs, allAttempts, gemini] = await Promise.all([
     platformStats(),
     users.all(),
     aiCache.all(),
     aiLogs.all(),
     attempts.all(),
-    providerSummaries(),
+    geminiSummary(),
   ]);
-  const orderLabel = getConfig().providerOrder.join(" → ");
 
   const recentUsers = [...allUsers]
     .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
@@ -182,19 +180,18 @@ export default async function AdminOverviewPage() {
 
       <section className="card card-pad">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="section-title">حالة مزودي الذكاء الاصطناعي</h2>
+          <h2 className="section-title">حالة مزود الذكاء الاصطناعي</h2>
           <Link href="/admin/ai" className="text-xs font-bold text-brand-700 hover:underline">
             التفاصيل والسجل الكامل ←
           </Link>
         </div>
         <p className="mt-1 text-xs text-slate-500">
-          يُستخدم Gemini أولًا ثم OpenRouter كاحتياطي تلقائي. المفاتيح لا تُعرض أبدًا — يُبيَّن فقط وجودها.
+          المزوّد الوحيد هو Google Gemini. المفتاح لا يُعرض أبدًا — يُبيَّن فقط أنه مضاف أم لا.
         </p>
         <div className="mt-3">
-          <ProviderStatusCards
-            providers={providers}
-            order={orderLabel}
-            storageNote={`إجمالي استدعاءات AI ${stats.aiCalls} · إصابة الكاش ${stats.cacheHitRate}%`}
+          <GeminiStatusCard
+            summary={gemini}
+            note={`إجمالي استدعاءات AI ${stats.aiCalls} · إصابة الكاش ${stats.cacheHitRate}%`}
           />
         </div>
       </section>

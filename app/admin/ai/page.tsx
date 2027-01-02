@@ -1,11 +1,10 @@
-import ProviderStatusCards, { failureLabel } from "@/components/admin/ProviderStatus";
+import GeminiStatusCard, { failureLabel } from "@/components/admin/GeminiStatus";
 import StatCard from "@/components/StatCard";
-import { getConfig } from "@/lib/config";
 import { aiCache, aiLogs, platformStats } from "@/lib/db";
-import { providerSummaries } from "@/lib/providers";
+import { geminiSummary } from "@/lib/providers";
 import { formatDateTime } from "@/lib/utils";
 
-export const metadata = { title: "مزودو الذكاء الاصطناعي | لوحة الأدمن" };
+export const metadata = { title: "حالة مزود الذكاء الاصطناعي | لوحة الأدمن" };
 export const dynamic = "force-dynamic";
 
 const KIND_LABEL: Record<string, string> = {
@@ -14,43 +13,34 @@ const KIND_LABEL: Record<string, string> = {
   exam: "امتحان AI",
 };
 
-const MODE_LABEL: Record<string, string> = {
-  ai: "مزود حقيقي",
-  local: "احتياطي محلي",
-  unavailable: "غير متاح",
-};
-
 export default async function AdminProvidersPage() {
-  const [providers, logs, cacheRows, stats] = await Promise.all([
-    providerSummaries(),
+  const [gemini, logs, cacheRows, stats] = await Promise.all([
+    geminiSummary(),
     aiLogs.all(),
     aiCache.all(),
     platformStats(),
   ]);
-  const orderLabel = getConfig().providerOrder.join(" → ");
 
   const recent = [...logs].sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1)).slice(0, 30);
-  const byProvider = new Map<string, number>();
-  for (const log of logs) {
-    const key = log.provider ?? "local";
-    byProvider.set(key, (byProvider.get(key) ?? 0) + 1);
-  }
+  const geminiRequests = logs.filter((log) => log.provider === "gemini").length;
+  const failures = logs.filter((log) => log.success === false).length;
 
   return (
     <div className="space-y-6">
       <header>
         <h1 className="font-display text-2xl font-extrabold text-slate-900">
-          حالة مزودي الذكاء الاصطناعي
+          حالة مزود الذكاء الاصطناعي
         </h1>
         <p className="mt-1 max-w-3xl text-sm leading-7 text-slate-500">
-          المنصة تحاول <strong>Gemini</strong> أولًا، ثم تنتقل تلقائيًا إلى <strong>OpenRouter</strong> عند
-          الفشل أو نفاد الحصة أو انتهاء المهلة. المزود الذي يعيد 429/402 يُوضع في تهدئة ٦٠ ثانية قبل
-          إعادة المحاولة. كل ما يظهر هنا على السيرفر فقط، ولا يُعرض أي مفتاح في الواجهة.
+          المنصة تستخدم <strong>Google Gemini</strong> كمزوّد وحيد لخدمات اسأل المعلم والتلخيص وامتحان AI.
+          مهلة الطلب ٢٥ ثانية، وعند خطأ (429 / 402 / 401 / 5xx / مهلة / شبكة) تُجرَّب المحاولة مرة واحدة
+          بعد ثانيتين، وإن فشلت تظهر للطالب رسالة مهذّبة بدون أي تفاصيل تقنية. كل ما يظهر هنا على السيرفر
+          فقط، ولا تُعرض قيمة المفتاح إطلاقًا.
         </p>
       </header>
 
       <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatCard label="إجمالي استدعاءات AI" value={stats.aiCalls} icon="🤖" hint="كل طلب واحد = سجل واحد" />
+        <StatCard label="إجمالي استدعاءات AI" value={stats.aiCalls} icon="🤖" hint="كل طلب = سجل واحد" />
         <StatCard
           label="نسبة إصابة الكاش"
           value={`${stats.cacheHitRate}%`}
@@ -60,21 +50,21 @@ export default async function AdminProvidersPage() {
         />
         <StatCard label="مدخلات الكاش" value={cacheRows.length} icon="🗄️" tone="slate" hint="صلاحية ٣٠ يومًا" />
         <StatCard
-          label="طلبات مزودين"
-          value={(byProvider.get("gemini") ?? 0) + (byProvider.get("openrouter") ?? 0)}
-          icon="🛰️"
-          tone="emerald"
-          hint={`Gemini: ${byProvider.get("gemini") ?? 0} · OpenRouter: ${byProvider.get("openrouter") ?? 0}`}
+          label="مرات الفشل"
+          value={failures}
+          icon="⚠️"
+          tone="rose"
+          hint={`${geminiRequests} طلبًا عبر Gemini`}
         />
       </section>
 
       <section className="card card-pad">
-        <h2 className="section-title">المزودون</h2>
+        <h2 className="section-title">المزوّد</h2>
         <p className="mt-1 text-xs text-slate-500">
-          عدد النجاحات والفشل والتهدئة الحالية لكل مزود (المفتاح لا يُطبع أبدًا — يظهر وجوده فقط).
+          وجود المفتاح (نعم/لا) بدون إظهاره، مع عدّادات النجاح/الفشل/429 وحالة التهدئة الحالية.
         </p>
         <div className="mt-3">
-          <ProviderStatusCards providers={providers} order={orderLabel} />
+          <GeminiStatusCard summary={gemini} />
         </div>
       </section>
 
@@ -88,12 +78,12 @@ export default async function AdminProvidersPage() {
           <p className="mt-3 text-sm text-slate-500">لا توجد طلبات مسجّلة بعد.</p>
         ) : (
           <div className="mt-3 overflow-x-auto">
-            <table className="w-full min-w-[640px] text-start text-sm">
+            <table className="w-full min-w-[600px] text-start text-sm">
               <thead className="bg-slate-50 text-xs text-slate-500">
                 <tr>
                   <th className="px-3 py-2 text-start font-semibold">الوقت</th>
                   <th className="px-3 py-2 text-start font-semibold">المهمة</th>
-                  <th className="px-3 py-2 text-start font-semibold">المزود</th>
+                  <th className="px-3 py-2 text-start font-semibold">المصدر</th>
                   <th className="px-3 py-2 text-start font-semibold">من الكاش</th>
                   <th className="px-3 py-2 text-start font-semibold">الحالة</th>
                   <th className="px-3 py-2 text-start font-semibold">الموديل</th>
@@ -111,11 +101,7 @@ export default async function AdminProvidersPage() {
                         {KIND_LABEL[log.kind] ?? log.kind}
                       </td>
                       <td className="px-3 py-2 text-xs text-slate-600">
-                        {log.provider === "openrouter"
-                          ? "🛰️ OpenRouter"
-                          : log.provider === "gemini"
-                            ? "🤖 Gemini"
-                            : "🧑‍🏫 محلي"}
+                        {log.provider === "gemini" ? "🤖 Gemini" : "🧑‍🏫 معلم محلي"}
                       </td>
                       <td className="px-3 py-2 text-xs">
                         {log.cached ? (
@@ -145,9 +131,9 @@ export default async function AdminProvidersPage() {
         )}
 
         <p className="mt-3 rounded-xl bg-brand-50/70 px-3 py-2 text-[11px] leading-6 text-brand-900">
-          حالة الطلب: {MODE_LABEL.ai} / {MODE_LABEL.local} / {MODE_LABEL.unavailable} — عند فشل جميع
-          المزودين تظهر للطالب رسالة «المساعد مشغول حاليًا، جرّب بعد قليل» بدون أي تفاصيل تقنية، ويُستخدم
-          المعلم المحلي في التلخيص/بنك الأسئلة للامتحان حتى لا تتعطل الصفحة.
+          عند فشل Gemini بعد إعادة المحاولة تظهر للطالب رسالة «المساعد مشغول حاليًا، جرّب بعد قليل» بدون
+          أي تفاصيل تقنية، ويُستخدم المعلم المحلي في التلخيص وبنك الأسئلة في الامتحان حتى لا تتعطل الصفحة.
+          ولا يُخزَّن الفشل في الكاش.
         </p>
       </section>
     </div>

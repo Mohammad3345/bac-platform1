@@ -1,10 +1,7 @@
-import {
-  AI_CACHE_TTL_MS,
-  BUSY_MESSAGE,
-} from "./config";
+import { AI_CACHE_TTL_MS, BUSY_MESSAGE, hasAiKey } from "./config";
 import { sha256, uid } from "./crypto";
 import { aiCache, aiLogs, nowIso } from "./db";
-import { callAI, hasAnyProviderKey, type AiTaskType } from "./providers";
+import { callAI, type AiTaskType } from "./providers";
 import type { AiFailureType, AiProviderRef, Book, Lesson } from "./types";
 
 /**
@@ -156,8 +153,8 @@ async function resolveAi<T = string>(params: ResolveParams<T>): Promise<ResolveR
     ? `سياق من المنهج:\n${params.context}\n\nطلب الطالب/المهمة:\n${params.userMessage}`
     : params.userMessage;
 
-  /* --- لا يوجد أي مفتاح → المعلم المحلي الاحتياطي --- */
-  if (!hasAnyProviderKey()) {
+  /* --- لا يوجد مفتاح Gemini → المعلم المحلي الاحتياطي --- */
+  if (!hasAiKey()) {
     const text = params.localFallback();
     const value = params.parse ? params.parse(text) : (text as unknown as T);
     await storeCache({
@@ -181,7 +178,7 @@ async function resolveAi<T = string>(params: ResolveParams<T>): Promise<ResolveR
     };
   }
 
-  /* --- يوجد مزود واحد على الأقل: Gemini ثم OpenRouter تلقائيًا --- */
+  /* --- استدعاء Gemini (مع إعادة محاولة واحدة عند الفشل) --- */
   const result = await callAI<T>({
     system: SYSTEM_PROMPT,
     user: userContent,
@@ -192,11 +189,10 @@ async function resolveAi<T = string>(params: ResolveParams<T>): Promise<ResolveR
 
   if (!result.ok) {
     // لا نُخزّن الفشل في الكاش، ونعيد رسالة عربية آمنة بدون تفاصيل تقنية
-    const failedProvider = result.attempts.at(-1)?.provider ?? null;
     await logAi({
       params,
       cached: false,
-      provider: failedProvider === "gemini" || failedProvider === "openrouter" ? failedProvider : null,
+      provider: result.hasKey ? "gemini" : null,
       model: "",
       success: false,
       errorType: result.errorType,

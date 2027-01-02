@@ -2,7 +2,7 @@ import Link from "next/link";
 import Logo from "@/components/Logo";
 import LogoutButton from "@/components/LogoutButton";
 import { requireAdmin } from "@/lib/auth";
-import { configuredProviders, getConfig } from "@/lib/config";
+import { getGemini } from "@/lib/config";
 
 const TABS = [
   { href: "/admin", label: "نظرة عامة", emoji: "📊" },
@@ -11,17 +11,13 @@ const TABS = [
   { href: "/admin/questions", label: "الأسئلة", emoji: "❓" },
   { href: "/admin/books", label: "الكتب", emoji: "📎" },
   { href: "/admin/users", label: "المستخدمون", emoji: "👥" },
-  { href: "/admin/ai", label: "مزودو AI", emoji: "🛰️" },
+  { href: "/admin/ai", label: "حالة AI", emoji: "🤖" },
 ];
 
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
   const admin = await requireAdmin();
-  const configured = configuredProviders();
-  const aiEnabled = configured.length > 0;
-  const config = getConfig();
-  const providerLabel = config.providerOrder
-    .map((id) => (configured.some((provider) => provider.id === id) ? id : `${id} (لا مفتاح)`))
-    .join(" → ");
+  const gemini = getGemini();
+  const aiEnabled = gemini.apiKey.length > 0;
 
   return (
     <div className="min-h-screen">
@@ -56,7 +52,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
                 aiEnabled ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"
               }`}
             >
-              {aiEnabled ? `AI: ${providerLabel}` : "AI احتياطي محلي (لا مفاتيح)"}
+              {aiEnabled ? `Gemini · ${gemini.model}` : "Gemini (لا مفتاح) · معلم محلي احتياطي"}
             </span>
           </nav>
         </div>
