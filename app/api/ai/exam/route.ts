@@ -147,7 +147,7 @@ export async function POST(request: Request) {
       mode: exam.mode,
       provider: exam.provider,
       model: exam.model,
-      notice: exam.unavailable ? BUSY_MESSAGE : null,
+      notice: exam.notice ?? (exam.unavailable ? BUSY_MESSAGE : null),
     });
   } catch (error) {
     console.error("[ai/exam]", error);

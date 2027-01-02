@@ -110,6 +110,8 @@ type ResolveParams<T> = {
   /** مُحلّل اختياري لمهام JSON: إن أعاد null ننتقل للمزود التالي */
   parse?: (text: string) => T | null;
   temperature?: number;
+  /** عند فشل Gemini نهائيًا (بعد محاولة إعادة واحدة) → استخدم المعلم المحلي الاحتياطي */
+  fallbackOnFailure?: boolean;
 };
 
 export type ResolveResult<T> = {
@@ -119,6 +121,8 @@ export type ResolveResult<T> = {
   model: string;
   provider: AiProviderRef | null;
   mode: AiMode;
+  /** تنبيه مهذّب للطالب (مثال: المساعد مشغول حاليًا → تم استخدام المعلم المحلي) */
+  notice?: string | null;
 };
 
 /**
@@ -199,6 +203,22 @@ async function resolveAi<T = string>(params: ResolveParams<T>): Promise<ResolveR
       success: false,
       errorType: result.errorType,
     });
+
+    // بعد المحاولة والاستدعاء الفاشل: نعود للمعلم المحلي الاحتياطي بدل إظهار خطأ
+    if (params.fallbackOnFailure) {
+      const localText = params.localFallback();
+      const localValue = params.parse ? params.parse(localText) : (localText as unknown as T);
+      return {
+        text: localText,
+        value: localValue ?? null,
+        cached: false,
+        model: "local-fallback",
+        provider: "local",
+        mode: "local",
+        notice: result.text || BUSY_MESSAGE,
+      };
+    }
+
     return {
       text: result.text || BUSY_MESSAGE,
       value: null,
@@ -300,7 +320,7 @@ export async function chatWithTeacher(params: {
   lesson: Lesson | null;
   books: Book[];
   question: string;
-}): Promise<{ text: string } & AiMeta> {
+}): Promise<{ text: string; notice?: string | null } & AiMeta> {
   const context = buildContextText(params.lesson, params.books);
   const result = await resolveAi({
     kind: "chat",
@@ -311,6 +331,8 @@ export async function chatWithTeacher(params: {
     userMessage: params.question,
     context,
     localFallback: () => localTeacherReply(params.question, params.lesson, params.books),
+    // 429/500/503/timeout بعد محاولة إعادة واحدة → المعلم المحلي الاحتياطي
+    fallbackOnFailure: true,
   });
 
   return {
@@ -319,6 +341,7 @@ export async function chatWithTeacher(params: {
     model: result.model,
     provider: result.provider,
     mode: result.mode,
+    notice: result.notice ?? null,
   };
 }
 
@@ -346,7 +369,7 @@ export async function summarizeLesson(params: {
   userId: string | null;
   lesson: Lesson;
   books: Book[];
-}): Promise<LessonSummary & AiMeta & { unavailable: boolean }> {
+}): Promise<LessonSummary & AiMeta & { unavailable: boolean; notice?: string | null }> {
   const userMessage =
     "لخّص الدرس الحالي في 5 نقاط قصيرة و3 مصطلحات مهمة مع معنى كل مصطلح، وأعد النتيجة بصيغة JSON فقط بالشكل: {\"points\":[\"...\"],\"terms\":[{\"term\":\"...\",\"meaning\":\"...\"}]}";
   const context = buildContextText(params.lesson, params.books);
@@ -361,6 +384,7 @@ export async function summarizeLesson(params: {
     context,
     localFallback: () => JSON.stringify(localSummary(params.lesson)),
     parse: parseSummary,
+    fallbackOnFailure: true,
   });
 
   if (result.value) {
@@ -372,6 +396,7 @@ export async function summarizeLesson(params: {
       provider: result.provider,
       mode: result.mode,
       unavailable: false,
+      notice: result.notice ?? null,
     };
   }
 
@@ -407,7 +432,7 @@ export async function generateAiExam(params: {
   books: Book[];
   count: number;
   fallback: AiExam;
-}): Promise<AiExam & AiMeta & { unavailable: boolean }> {
+}): Promise<AiExam & AiMeta & { unavailable: boolean; notice?: string | null }> {
   const count = Math.min(10, Math.max(5, params.count));
   const userMessage = `ولّد امتحانًا من ${count} أسئلة (6 اختيار من متعدد على الأقل + سؤال أو سؤالان مقاليان) من محتوى الدرس والكتب المرفقة، مع شرح الإجابة لكل سؤال. أعد JSON فقط بالشكل: {"questions":[{"type":"mcq","prompt":"...","options":["أ","ب","ج","د"],"correctIndex":0,"explanation":"...","concept":"..."},{"type":"essay","prompt":"...","options":[],"correctIndex":null,"explanation":"عناصر الإجابة النموذجية","concept":"..."}]}`;
 
@@ -427,12 +452,14 @@ export async function generateAiExam(params: {
     context,
     // عند غياب المفاتيح: نستخدم بنك الأسئلة المحلي
     localFallback: () => JSON.stringify(params.fallback),
-    // أي رد غير صالح (JSON تالف/خيارات ناقصة/شرح مفقود) → ننتقل للمزود التالي
+    // أي رد غير صالح (JSON تالف/خيارات ناقصة/شرح مفقود) → إعادة محاولة بدرجة حرارة أقل
     parse: (text) => {
       const parsed = extractJson<AiExam>(text);
       const questions = sanitizeExam(parsed?.questions);
       return questions.length >= 3 ? questions : null;
     },
+    // 429/500/503/timeout بعد محاولة إعادة واحدة → بنك الأسئلة المحلي
+    fallbackOnFailure: true,
   });
 
   if (result.value && result.value.length > 0) {
@@ -443,6 +470,7 @@ export async function generateAiExam(params: {
       provider: result.provider,
       mode: result.mode,
       unavailable: false,
+      notice: result.notice ?? null,
     };
   }
 

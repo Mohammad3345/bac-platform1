@@ -44,6 +44,7 @@ export async function POST(request: Request) {
       mode: result.mode,
       provider: result.provider,
       model: result.model,
+      notice: result.notice ?? null,
     });
   } catch (error) {
     console.error("[ai/chat]", error);
